@@ -1,3 +1,4 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opcode {
     Dat,
     Mov,
@@ -19,6 +20,7 @@ pub enum Opcode {
     Stp,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddressMode {
     Immediate, // #
     Direct,    // $
@@ -27,6 +29,7 @@ pub enum AddressMode {
     Postinc,   // >
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Modifier {
     A,
     B,
@@ -37,6 +40,7 @@ pub enum Modifier {
     I,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instruction {
     pub opcode: Opcode,
     pub modifier: Option<Modifier>,

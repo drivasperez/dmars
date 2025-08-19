@@ -775,6 +775,12 @@ mod test {
     }
 
     #[test]
+    fn negation_parse_test() {
+        let instructions = parse_test_instructions("-1");
+        assert_eq!(instructions, vec![Instruction::Push(-1)]);
+    }
+
+    #[test]
     fn simple_parse_test() {
         let instructions = parse_test_instructions("1 + 2 * 3");
         // Should be: Push(1), Push(2), Push(3), Mul, Add
