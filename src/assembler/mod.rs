@@ -1,4 +1,4 @@
 pub mod arith_eval;
-mod lexer;
-mod symbol_table;
-mod types;
+pub mod lexer;
+pub mod symbol_table;
+pub mod types;

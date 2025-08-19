@@ -1,3 +1,5 @@
+use thiserror::Error;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opcode {
     Dat,
@@ -20,6 +22,31 @@ pub enum Opcode {
     Stp,
 }
 
+impl std::fmt::Display for Opcode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Opcode::Dat => write!(f, "DAT"),
+            Opcode::Mov => write!(f, "MOV"),
+            Opcode::Add => write!(f, "ADD"),
+            Opcode::Sub => write!(f, "SUB"),
+            Opcode::Cmp => write!(f, "CMP"),
+            Opcode::Jmp => write!(f, "JMP"),
+            Opcode::Jmz => write!(f, "JMZ"),
+            Opcode::Jmn => write!(f, "JMN"),
+            Opcode::Djn => write!(f, "DJN"),
+            Opcode::Spl => write!(f, "SPL"),
+            Opcode::Mul => write!(f, "MUL"),
+            Opcode::Div => write!(f, "DIV"),
+            Opcode::Mod => write!(f, "MOD"),
+            Opcode::Seq => write!(f, "SEQ"),
+            Opcode::Sne => write!(f, "SNE"),
+            Opcode::Nop => write!(f, "NOP"),
+            Opcode::Ldp => write!(f, "LDP"),
+            Opcode::Stp => write!(f, "STP"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddressMode {
     Immediate, // #
@@ -27,6 +54,18 @@ pub enum AddressMode {
     Indirect,  // @
     Predecr,   // <
     Postinc,   // >
+}
+
+impl std::fmt::Display for AddressMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AddressMode::Immediate => write!(f, "#"),
+            AddressMode::Direct => write!(f, "$"),
+            AddressMode::Indirect => write!(f, "@"),
+            AddressMode::Predecr => write!(f, "<"),
+            AddressMode::Postinc => write!(f, ">"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +79,20 @@ pub enum Modifier {
     I,
 }
 
+impl std::fmt::Display for Modifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Modifier::A => write!(f, "A"),
+            Modifier::B => write!(f, "B"),
+            Modifier::AB => write!(f, "AB"),
+            Modifier::BA => write!(f, "BA"),
+            Modifier::F => write!(f, "F"),
+            Modifier::X => write!(f, "X"),
+            Modifier::I => write!(f, "I"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instruction {
     pub opcode: Opcode,
@@ -48,4 +101,54 @@ pub struct Instruction {
     pub a_value: i32,
     pub b_mode: AddressMode,
     pub b_value: i32,
+}
+
+impl std::fmt::Display for Instruction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.modifier {
+            Some(modifier) => write!(
+                f,
+                "{}.{} {}{} {}{}",
+                self.opcode, modifier, self.a_mode, self.a_value, self.b_mode, self.b_value
+            ),
+            None => write!(
+                f,
+                "{} {}{} {}{}",
+                self.opcode, self.a_mode, self.a_value, self.b_mode, self.b_value
+            ),
+        }
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Eq, Error, Clone)]
+pub enum ParserError {
+    #[error("Unexpected token: {0:?}")]
+    UnexpectedToken(String),
+    #[error("Invalid token: '{0}'")]
+    InvalidToken(String),
+    #[default]
+    #[error("Other error")]
+    Other,
+}
+
+#[derive(Debug, Error)]
+pub enum EvalError {
+    #[error("Integer overflow")]
+    Overflow,
+    #[error("Integer underflow")]
+    Underflow,
+    #[error("Division by zero")]
+    DivisionByZero,
+    #[error("Invalid operator usage")]
+    InvalidOperator,
+    #[error("Unbound register: '{0}'")]
+    UnboundRegister(char),
+}
+
+#[derive(Debug, Error)]
+pub enum ArithmeticError {
+    #[error("Parser error: {0}")]
+    Parser(#[from] ParserError),
+    #[error("Evaluation error: {0}")]
+    Evaluation(#[from] EvalError),
 }

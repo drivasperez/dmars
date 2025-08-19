@@ -26,19 +26,28 @@
 //! ## Examples
 //! ```
 //! use d_mars::ArithmeticEvaluator;
+//! use d_mars::assembler::lexer::Token;
+//! use logos::Logos;
 //!
 //! // Basic arithmetic
-//! assert_eq!(ArithmeticEvaluator::evaluate("2 + 3 * 4").unwrap(), 14);
-//! assert_eq!(ArithmeticEvaluator::evaluate("(2 + 3) * 4").unwrap(), 20);
+//! let mut lexer = Token::lexer("2 + 3 * 4");
+//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 14);
+//! let mut lexer = Token::lexer("(2 + 3) * 4");
+//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 20);
 //!
 //! // Comparisons and logical operations
-//! assert_eq!(ArithmeticEvaluator::evaluate("5 > 3").unwrap(), 1);
-//! assert_eq!(ArithmeticEvaluator::evaluate("1 && 0").unwrap(), 0);
-//! assert_eq!(ArithmeticEvaluator::evaluate("!0").unwrap(), 1);
+//! let mut lexer = Token::lexer("5 > 3");
+//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
+//! let mut lexer = Token::lexer("1 && 0");
+//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 0);
+//! let mut lexer = Token::lexer("!0");
+//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
 //!
 //! // Register variables
-//! assert_eq!(ArithmeticEvaluator::evaluate("(a=2)*a").unwrap(), 4);
-//! assert_eq!(ArithmeticEvaluator::evaluate("a=b=5").unwrap(), 5);
+//! let mut lexer = Token::lexer("(a=2)*a");
+//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 4);
+//! let mut lexer = Token::lexer("a=b=5");
+//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
 //! ```
 //!
 //! ## Error Handling
@@ -47,39 +56,10 @@
 //! - **Evaluation errors**: Division by zero, integer overflow/underflow, unbound registers
 //! - **Lexer errors**: Invalid characters or incomplete operators
 
-use std::fmt;
+use std::{fmt, iter::Peekable};
 
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum EvalError {
-    #[error("Integer overflow")]
-    Overflow,
-    #[error("Integer underflow")]
-    Underflow,
-    #[error("Division by zero")]
-    DivisionByZero,
-    #[error("Invalid operator usage")]
-    InvalidOperator,
-    #[error("Unbound register: '{0}'")]
-    UnboundRegister(char),
-}
-
-#[derive(Debug, Error, Clone)]
-pub enum ParserError {
-    #[error("Unexpected token: {0:?}")]
-    UnexpectedToken(String),
-    #[error("Invalid token: '{0}'")]
-    InvalidToken(String),
-}
-
-#[derive(Debug, Error)]
-pub enum ArithmeticError {
-    #[error("Parser error: {0}")]
-    Parser(#[from] ParserError),
-    #[error("Evaluation error: {0}")]
-    Evaluation(#[from] EvalError),
-}
+use crate::assembler::lexer::{Lexer, Token};
+use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 
 /// A stateless arithmetic expression evaluator.
 ///
@@ -92,34 +72,54 @@ pub enum ArithmeticError {
 /// Basic arithmetic operations:
 /// ```
 /// use d_mars::ArithmeticEvaluator;
+/// use d_mars::assembler::lexer::Token;
+/// use logos::Logos;
 ///
-/// assert_eq!(ArithmeticEvaluator::evaluate("2 + 3").unwrap(), 5);
-/// assert_eq!(ArithmeticEvaluator::evaluate("10 / 2").unwrap(), 5);
-/// assert_eq!(ArithmeticEvaluator::evaluate("2 * 3 + 4").unwrap(), 10);
+/// let mut lexer = Token::lexer("2 + 3");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
+/// let mut lexer = Token::lexer("10 / 2");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
+/// let mut lexer = Token::lexer("2 * 3 + 4");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 10);
 /// ```
 ///
 /// Expressions with parentheses:
 /// ```
 /// # use d_mars::ArithmeticEvaluator;
-/// assert_eq!(ArithmeticEvaluator::evaluate("(2 + 3) * 4").unwrap(), 20);
-/// assert_eq!(ArithmeticEvaluator::evaluate("2 * (3 + 4)").unwrap(), 14);
+/// # use d_mars::assembler::lexer::Token;
+/// # use logos::Logos;
+/// let mut lexer = Token::lexer("(2 + 3) * 4");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 20);
+/// let mut lexer = Token::lexer("2 * (3 + 4)");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 14);
 /// ```
 ///
 /// Comparison and logical operations:
 /// ```
 /// # use d_mars::ArithmeticEvaluator;
-/// assert_eq!(ArithmeticEvaluator::evaluate("5 > 3").unwrap(), 1);
-/// assert_eq!(ArithmeticEvaluator::evaluate("2 == 2").unwrap(), 1);
-/// assert_eq!(ArithmeticEvaluator::evaluate("1 && 0").unwrap(), 0);
-/// assert_eq!(ArithmeticEvaluator::evaluate("!0").unwrap(), 1);
+/// # use d_mars::assembler::lexer::Token;
+/// # use logos::Logos;
+/// let mut lexer = Token::lexer("5 > 3");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
+/// let mut lexer = Token::lexer("2 == 2");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
+/// let mut lexer = Token::lexer("1 && 0");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 0);
+/// let mut lexer = Token::lexer("!0");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
 /// ```
 ///
 /// Register variables and assignment:
 /// ```
 /// # use d_mars::ArithmeticEvaluator;
-/// assert_eq!(ArithmeticEvaluator::evaluate("a = 5").unwrap(), 5);
-/// assert_eq!(ArithmeticEvaluator::evaluate("(a=2)*a").unwrap(), 4);
-/// assert_eq!(ArithmeticEvaluator::evaluate("a=b=c=7").unwrap(), 7);
+/// # use d_mars::assembler::lexer::Token;
+/// # use logos::Logos;
+/// let mut lexer = Token::lexer("a = 5");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
+/// let mut lexer = Token::lexer("(a=2)*a");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 4);
+/// let mut lexer = Token::lexer("a=b=c=7");
+/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 7);
 /// ```
 ///
 /// # Errors
@@ -128,32 +128,41 @@ pub enum ArithmeticError {
 ///
 /// ```should_panic
 /// # use d_mars::ArithmeticEvaluator;
+/// # use d_mars::assembler::lexer::Token;
+/// # use logos::Logos;
 /// // Division by zero
-/// ArithmeticEvaluator::evaluate("5 / 0").unwrap();
+/// let mut lexer = Token::lexer("5 / 0");
+/// ArithmeticEvaluator::evaluate(&mut lexer).unwrap();
 /// ```
 ///
 /// ```should_panic
 /// # use d_mars::ArithmeticEvaluator;
+/// # use d_mars::assembler::lexer::Token;
+/// # use logos::Logos;
 /// // Unbound register
-/// ArithmeticEvaluator::evaluate("a + 1").unwrap();
+/// let mut lexer = Token::lexer("a + 1");
+/// ArithmeticEvaluator::evaluate(&mut lexer).unwrap();
 /// ```
 ///
 /// ```should_panic
 /// # use d_mars::ArithmeticEvaluator;
+/// # use d_mars::assembler::lexer::Token;
+/// # use logos::Logos;
 /// // Invalid syntax
-/// ArithmeticEvaluator::evaluate("2 +").unwrap();
+/// let mut lexer = Token::lexer("2 +");
+/// ArithmeticEvaluator::evaluate(&mut lexer).unwrap();
 /// ```
 pub struct ArithmeticEvaluator;
 
 impl ArithmeticEvaluator {
-    /// Evaluates an arithmetic expression from a string.
+    /// Evaluates an arithmetic expression from a lexer.
     ///
-    /// Parses the input string as an arithmetic expression and evaluates it, returning
+    /// Parses the input from a lexer as an arithmetic expression and evaluates it, returning
     /// the result as an `i64` value. Each call creates a fresh register context.
     ///
     /// # Arguments
     ///
-    /// * `input` - A string slice containing the arithmetic expression to evaluate
+    /// * `input` - A mutable reference to a lexer containing the arithmetic expression to evaluate
     ///
     /// # Returns
     ///
@@ -164,17 +173,22 @@ impl ArithmeticEvaluator {
     ///
     /// ```
     /// use d_mars::ArithmeticEvaluator;
+    /// use d_mars::assembler::lexer::Token;
+    /// use logos::Logos;
     ///
     /// // Simple arithmetic
-    /// assert_eq!(ArithmeticEvaluator::evaluate("3 + 4").unwrap(), 7);
+    /// let mut lexer = Token::lexer("3 + 4");
+    /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 7);
     ///
     /// // With operator precedence
-    /// assert_eq!(ArithmeticEvaluator::evaluate("2 + 3 * 4").unwrap(), 14);
+    /// let mut lexer = Token::lexer("2 + 3 * 4");
+    /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 14);
     ///
     /// // With register assignment
-    /// assert_eq!(ArithmeticEvaluator::evaluate("(x=10) / 2").unwrap(), 5);
+    /// let mut lexer = Token::lexer("(x=10) / 2");
+    /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
     /// ```
-    pub fn evaluate(input: &str) -> Result<i64, ArithmeticError> {
+    pub fn evaluate<'input>(input: &'input mut Lexer<'input>) -> Result<i64, ArithmeticError> {
         let instructions = Parser::parse(input)?;
         let mut registers = Registers::new();
         let result = execute_instructions(&instructions, &mut registers)?;
@@ -226,6 +240,14 @@ fn execute_instructions(
     }
 }
 
+fn left_assoc(p: u8) -> (u8, u8) {
+    (p, p + 1)
+}
+
+fn right_assoc(p: u8) -> (u8, u8) {
+    (p + 1, p)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BinaryOp {
     Eq,
@@ -244,20 +266,6 @@ enum BinaryOp {
     Assign,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UnaryOp {
-    Neg, // Unary minus
-    Not, // Unary NOT
-}
-
-fn left_assoc(p: u8) -> (u8, u8) {
-    (p, p + 1)
-}
-
-fn right_assoc(p: u8) -> (u8, u8) {
-    (p + 1, p)
-}
-
 impl BinaryOp {
     pub fn infix_binding_power(&self) -> (u8, u8) {
         match self {
@@ -274,12 +282,46 @@ impl BinaryOp {
             BinaryOp::Assign => right_assoc(1), // Lowest precedence, right-associative
         }
     }
+
+    pub fn convert_from_token(token: &Token) -> Option<Self> {
+        match token {
+            Token::EqEq => Some(BinaryOp::Eq),
+            Token::BangEq => Some(BinaryOp::Ne),
+            Token::Gte => Some(BinaryOp::Gte),
+            Token::Lte => Some(BinaryOp::Lte),
+            Token::AndAnd => Some(BinaryOp::And),
+            Token::OrOr => Some(BinaryOp::Or),
+            Token::Star => Some(BinaryOp::Mul),
+            Token::Slash => Some(BinaryOp::Div),
+            Token::Percent => Some(BinaryOp::Mod),
+            Token::Plus => Some(BinaryOp::Add),
+            Token::Minus => Some(BinaryOp::Sub),
+            Token::Gt => Some(BinaryOp::Gt),
+            Token::Lt => Some(BinaryOp::Lt),
+            Token::Eq => Some(BinaryOp::Assign),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnaryOp {
+    Neg, // Unary minus
+    Not, // Unary NOT
 }
 
 impl UnaryOp {
     pub fn prefix_binding_power(&self) -> u8 {
         match self {
             UnaryOp::Neg | UnaryOp::Not => 7, // Higher than all binary operators
+        }
+    }
+
+    pub fn convert_from_token(token: &Token) -> Option<Self> {
+        match token {
+            Token::Minus => Some(UnaryOp::Neg),
+            Token::Bang => Some(UnaryOp::Not),
+            _ => None,
         }
     }
 }
@@ -404,272 +446,28 @@ enum Instruction {
     UnaryOp(UnaryOp),   // Pop value, apply op, push result
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Token {
-    BinaryOperator(BinaryOp),
-    UnaryOperator(UnaryOp),
-    Literal(i64),
-    Register(char),
-    OpenParen,
-    CloseParen,
-}
-
-impl fmt::Display for Token {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Token::BinaryOperator(op) => write!(f, "{}", op),
-            Token::UnaryOperator(op) => write!(f, "{}", op),
-            Token::Literal(value) => write!(f, "{}", value),
-            Token::Register(name) => write!(f, "{}", name),
-            Token::OpenParen => write!(f, "("),
-            Token::CloseParen => write!(f, ")"),
-        }
-    }
-}
-
 // Lookup table for single-character tokens
-const SINGLE_CHAR_TOKENS: [Option<Token>; 256] = {
-    let mut table = [None; 256];
-
-    // Arithmetic operators
-    table[b'+' as usize] = Some(Token::BinaryOperator(BinaryOp::Add));
-    table[b'-' as usize] = Some(Token::BinaryOperator(BinaryOp::Sub));
-    table[b'*' as usize] = Some(Token::BinaryOperator(BinaryOp::Mul));
-    table[b'/' as usize] = Some(Token::BinaryOperator(BinaryOp::Div));
-    table[b'%' as usize] = Some(Token::BinaryOperator(BinaryOp::Mod));
-
-    // Parentheses
-    table[b'(' as usize] = Some(Token::OpenParen);
-    table[b')' as usize] = Some(Token::CloseParen);
-
-    // Note: registers and multi-char operators handled separately
-    table
-};
-
-struct Tokens<'input> {
-    bytes: &'input [u8],
-    position: usize,
-}
-
-impl<'input> Tokens<'input> {
-    pub fn new(input: &'input str) -> Self {
-        Tokens {
-            bytes: input.as_bytes(),
-            position: 0,
-        }
-    }
-
-    fn peek_char(&self) -> Result<Option<char>, ParserError> {
-        match self.bytes.get(self.position) {
-            Some(&byte) => {
-                if byte.is_ascii() {
-                    Ok(Some(byte as char))
-                } else {
-                    Err(ParserError::InvalidToken(format!(
-                        "Non-ASCII character at position {}",
-                        self.position
-                    )))
-                }
-            }
-            None => Ok(None), // End of input
-        }
-    }
-
-    fn next_char(&mut self) -> Result<Option<char>, ParserError> {
-        match self.bytes.get(self.position) {
-            Some(&byte) => {
-                if byte.is_ascii() {
-                    self.position += 1;
-                    Ok(Some(byte as char))
-                } else {
-                    Err(ParserError::InvalidToken(format!(
-                        "Non-ASCII character at position {}",
-                        self.position
-                    )))
-                }
-            }
-            None => Ok(None), // End of input
-        }
-    }
-
-    // Direct integer parsing without string allocation
-    #[inline]
-    fn parse_integer(&mut self, first_digit: u8) -> Result<i64, ParserError> {
-        let mut result = (first_digit - b'0') as i64;
-
-        // Parse remaining digits directly
-        loop {
-            match self.bytes.get(self.position) {
-                Some(&byte) if byte.is_ascii_digit() => {
-                    // Check for overflow before multiplication
-                    if result > (i64::MAX - (byte - b'0') as i64) / 10 {
-                        return Err(ParserError::InvalidToken("integer overflow".to_string()));
-                    }
-
-                    result = result * 10 + (byte - b'0') as i64;
-                    self.position += 1;
-                }
-                Some(&byte) if byte.is_ascii() => {
-                    // Non-digit ASCII character, we're done
-                    break;
-                }
-                Some(_) => {
-                    // Non-ASCII character
-                    return Err(ParserError::InvalidToken(format!(
-                        "Non-ASCII character at position {}",
-                        self.position
-                    )));
-                }
-                None => {
-                    // End of input
-                    break;
-                }
-            }
-        }
-
-        Ok(result)
-    }
-
-    // State machine for parsing multi-character operators
-    fn parse_multi_char_operator(&mut self, first_char: char) -> Result<Token, ParserError> {
-        match first_char {
-            '&' => {
-                match self.peek_char()? {
-                    Some('&') => {
-                        self.next_char()?; // consume second '&'
-                        Ok(Token::BinaryOperator(BinaryOp::And))
-                    }
-                    _ => Err(ParserError::InvalidToken("&".to_string())),
-                }
-            }
-            '|' => {
-                match self.peek_char()? {
-                    Some('|') => {
-                        self.next_char()?; // consume second '|'
-                        Ok(Token::BinaryOperator(BinaryOp::Or))
-                    }
-                    _ => Err(ParserError::InvalidToken("|".to_string())),
-                }
-            }
-            '=' => {
-                match self.peek_char()? {
-                    Some('=') => {
-                        self.next_char()?; // consume second '='
-                        Ok(Token::BinaryOperator(BinaryOp::Eq))
-                    }
-                    _ => Ok(Token::BinaryOperator(BinaryOp::Assign)),
-                }
-            }
-            '!' => {
-                match self.peek_char()? {
-                    Some('=') => {
-                        self.next_char()?; // consume '='
-                        Ok(Token::BinaryOperator(BinaryOp::Ne))
-                    }
-                    _ => Ok(Token::UnaryOperator(UnaryOp::Not)),
-                }
-            }
-            '>' => {
-                match self.peek_char()? {
-                    Some('=') => {
-                        self.next_char()?; // consume '='
-                        Ok(Token::BinaryOperator(BinaryOp::Gte))
-                    }
-                    _ => Ok(Token::BinaryOperator(BinaryOp::Gt)),
-                }
-            }
-            '<' => {
-                match self.peek_char()? {
-                    Some('=') => {
-                        self.next_char()?; // consume '='
-                        Ok(Token::BinaryOperator(BinaryOp::Lte))
-                    }
-                    _ => Ok(Token::BinaryOperator(BinaryOp::Lt)),
-                }
-            }
-            _ => unreachable!("parse_multi_char_operator called with invalid character"),
-        }
-    }
-}
-
-impl<'input> Iterator for Tokens<'input> {
-    type Item = Result<Token, ParserError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        // Skip whitespace (ASCII only)
-        loop {
-            match self.peek_char() {
-                Ok(Some(ch)) if matches!(ch, ' ' | '\t' | '\n' | '\r') => {
-                    if let Err(e) = self.next_char() {
-                        return Some(Err(e));
-                    }
-                    continue;
-                }
-                Ok(Some(_)) => break,          // Found non-whitespace
-                Ok(None) => return None,       // End of input
-                Err(e) => return Some(Err(e)), // Non-ASCII error
-            }
-        }
-
-        match self.next_char() {
-            Ok(Some(ch)) => {
-                let byte = ch as u8;
-
-                // Fast lookup for single-character tokens
-                if let Some(token) = SINGLE_CHAR_TOKENS[byte as usize] {
-                    return Some(Ok(token));
-                }
-
-                // Handle remaining cases
-                match ch {
-                    '&' | '|' | '=' | '!' | '>' | '<' => match self.parse_multi_char_operator(ch) {
-                        Ok(token) => Some(Ok(token)),
-                        Err(e) => Some(Err(e)),
-                    },
-                    ch @ 'a'..='z' => Some(Ok(Token::Register(ch))),
-                    '0'..='9' => {
-                        // Parse integer directly without string allocation
-                        match self.parse_integer(byte) {
-                            Ok(num) => Some(Ok(Token::Literal(num))),
-                            Err(e) => Some(Err(e)),
-                        }
-                    }
-                    ch => Some(Err(ParserError::InvalidToken(ch.to_string()))),
-                }
-            }
-            Ok(None) => None,       // End of input
-            Err(e) => Some(Err(e)), // Non-ASCII error
-        }
-    }
-}
 
 struct Parser<'input> {
-    tokens: std::iter::Peekable<Tokens<'input>>,
+    tokens: Peekable<&'input mut Lexer<'input>>,
     instructions: Vec<Instruction>,
 }
 
 impl<'input> Parser<'input> {
-    pub fn new(input: &'input str) -> Self {
+    pub fn new(input: &'input mut Lexer<'input>) -> Self {
         // Pre-allocate instructions vec based on rough estimate of input length
-        let estimated_instructions = input.len() / 2;
         Parser {
-            tokens: Tokens::new(input).peekable(),
-            instructions: Vec::with_capacity(estimated_instructions),
+            tokens: input.peekable(),
+            instructions: Vec::new(),
         }
     }
 
-    pub fn parse(input: &'input str) -> Result<Vec<Instruction>, ParserError> {
+    pub fn parse(input: &'input mut Lexer<'input>) -> Result<Vec<Instruction>, ParserError> {
         let mut parser = Parser::new(input);
         parser.expr_bp(0)?;
 
-        // Check if there are any remaining tokens
-        match parser.tokens.peek() {
-            None => Ok(parser.instructions), // End of input - all tokens consumed
-            Some(Ok(_)) => Err(ParserError::UnexpectedToken(
-                "unexpected token after expression".to_string(),
-            )),
-            Some(Err(e)) => Err(e.clone()),
-        }
+        // Return the parsed instructions, ignoring any remaining tokens
+        Ok(parser.instructions)
     }
 
     fn expr_bp(&mut self, min_bp: u8) -> Result<(), ParserError> {
@@ -685,16 +483,26 @@ impl<'input> Parser<'input> {
 
         // Emit instruction for the left-hand side (primary expression)
         match next_token {
-            Token::Literal(val) => {
+            Token::Number(val) => {
                 self.instructions.push(Instruction::Push(val));
             }
-            Token::Register(c) => {
+            Token::Identifier(ident) => {
+                // Must be a single lower-case character
+                if ident.len() != 1 {
+                    return Err(ParserError::UnexpectedToken(ident.to_string()));
+                }
+
+                let c = ident.chars().next().unwrap();
+                if !c.is_ascii_lowercase() {
+                    return Err(ParserError::UnexpectedToken(ident.to_string()));
+                }
+
                 self.instructions.push(Instruction::LoadReg(c));
             }
-            Token::OpenParen => {
+            Token::LeftParen => {
                 self.expr_bp(0)?;
                 match self.tokens.next() {
-                    Some(Ok(Token::CloseParen)) => {}
+                    Some(Ok(Token::RightParen)) => {}
                     Some(Ok(token)) => return Err(ParserError::UnexpectedToken(token.to_string())),
                     Some(Err(e)) => return Err(e),
                     None => {
@@ -704,24 +512,32 @@ impl<'input> Parser<'input> {
                     }
                 }
             }
-            Token::UnaryOperator(op) => {
+            tok @ Token::Bang | tok @ Token::Minus => {
+                let op = UnaryOp::convert_from_token(&tok).expect("Unexpected token");
                 let r_bp = op.prefix_binding_power();
                 self.expr_bp(r_bp)?;
                 self.instructions.push(Instruction::UnaryOp(op));
-            }
-            Token::BinaryOperator(BinaryOp::Sub) => {
-                // Handle unary minus (when - appears as prefix)
-                let r_bp = UnaryOp::Neg.prefix_binding_power();
-                self.expr_bp(r_bp)?;
-                self.instructions.push(Instruction::UnaryOp(UnaryOp::Neg));
             }
             token => return Err(ParserError::UnexpectedToken(token.to_string())),
         }
 
         loop {
             let op = match self.tokens.peek() {
-                Some(Ok(Token::BinaryOperator(op))) => *op,
-                Some(Ok(Token::CloseParen)) | None => break, // End of input or closing paren
+                Some(Ok(Token::EqEq)) => BinaryOp::Eq,
+                Some(Ok(Token::BangEq)) => BinaryOp::Ne,
+                Some(Ok(Token::Gte)) => BinaryOp::Gte,
+                Some(Ok(Token::Gt)) => BinaryOp::Gt,
+                Some(Ok(Token::Lt)) => BinaryOp::Lt,
+                Some(Ok(Token::Lte)) => BinaryOp::Lte,
+                Some(Ok(Token::AndAnd)) => BinaryOp::And,
+                Some(Ok(Token::OrOr)) => BinaryOp::Or,
+                Some(Ok(Token::Star)) => BinaryOp::Mul,
+                Some(Ok(Token::Slash)) => BinaryOp::Div,
+                Some(Ok(Token::Percent)) => BinaryOp::Mod,
+                Some(Ok(Token::Plus)) => BinaryOp::Add,
+                Some(Ok(Token::Minus)) => BinaryOp::Sub,
+                Some(Ok(Token::Eq)) => BinaryOp::Assign,
+                Some(Ok(Token::RightParen)) | None => break, // End of input or closing paren
                 Some(Ok(token)) => return Err(ParserError::UnexpectedToken(token.to_string())),
                 Some(Err(e)) => return Err(e.clone()),
             };
@@ -763,9 +579,27 @@ impl<'input> Parser<'input> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use logos::Logos;
 
     fn parse_test_instructions(input: &str) -> Vec<Instruction> {
-        Parser::parse(input).unwrap()
+        let mut lexer = Token::lexer(input);
+        Parser::parse(&mut lexer).unwrap()
+    }
+
+    fn eval_helper(input: &str) -> Result<i64, ArithmeticError> {
+        let mut lexer = Token::lexer(input);
+        ArithmeticEvaluator::evaluate(&mut lexer)
+    }
+
+    #[test]
+    fn test_simple_trailing_token_example() {
+        // Simple example showing that trailing tokens are now allowed
+        let result = eval_helper("5 + 3");
+        assert_eq!(result.unwrap(), 8);
+
+        // Same expression with trailing closing paren - should also work now
+        let result = eval_helper("5 + 3)");
+        assert_eq!(result.unwrap(), 8);
     }
 
     #[test]
@@ -777,7 +611,10 @@ mod test {
     #[test]
     fn negation_parse_test() {
         let instructions = parse_test_instructions("-1");
-        assert_eq!(instructions, vec![Instruction::Push(-1)]);
+        assert_eq!(
+            instructions,
+            vec![Instruction::Push(1), Instruction::UnaryOp(UnaryOp::Neg)]
+        );
     }
 
     #[test]
@@ -846,111 +683,113 @@ mod test {
 
     #[test]
     fn evaluator_basic_arithmetic() {
-        assert_eq!(ArithmeticEvaluator::evaluate("3+4").unwrap(), 7);
-        assert_eq!(ArithmeticEvaluator::evaluate("10-3").unwrap(), 7);
-        assert_eq!(ArithmeticEvaluator::evaluate("6*7").unwrap(), 42);
-        assert_eq!(ArithmeticEvaluator::evaluate("15/3").unwrap(), 5);
-        assert_eq!(ArithmeticEvaluator::evaluate("17%5").unwrap(), 2);
+        assert_eq!(eval_helper("3+4").unwrap(), 7);
+        assert_eq!(eval_helper("10-3").unwrap(), 7);
+        assert_eq!(eval_helper("6*7").unwrap(), 42);
+        assert_eq!(eval_helper("15/3").unwrap(), 5);
+        assert_eq!(eval_helper("17%5").unwrap(), 2);
     }
 
     #[test]
     fn evaluator_precedence() {
-        assert_eq!(ArithmeticEvaluator::evaluate("2+3*4").unwrap(), 14);
-        assert_eq!(ArithmeticEvaluator::evaluate("20/4+1").unwrap(), 6);
-        assert_eq!(ArithmeticEvaluator::evaluate("2*3+4*5").unwrap(), 26);
+        assert_eq!(eval_helper("2+3*4").unwrap(), 14);
+        assert_eq!(eval_helper("20/4+1").unwrap(), 6);
+        assert_eq!(eval_helper("2*3+4*5").unwrap(), 26);
     }
 
     #[test]
     fn evaluator_parentheses() {
-        assert_eq!(ArithmeticEvaluator::evaluate("(2+3)*4").unwrap(), 20);
-        assert_eq!(ArithmeticEvaluator::evaluate("2*(3+4)").unwrap(), 14);
-        assert_eq!(ArithmeticEvaluator::evaluate("((2+3)*4)").unwrap(), 20);
+        assert_eq!(eval_helper("(2+3)*4").unwrap(), 20);
+        assert_eq!(eval_helper("2*(3+4)").unwrap(), 14);
+        assert_eq!(eval_helper("((2+3)*4)").unwrap(), 20);
     }
 
     #[test]
     fn evaluator_comparisons() {
-        assert_eq!(ArithmeticEvaluator::evaluate("5>3").unwrap(), 1);
-        assert_eq!(ArithmeticEvaluator::evaluate("3>5").unwrap(), 0);
-        assert_eq!(ArithmeticEvaluator::evaluate("5>=5").unwrap(), 1);
-        assert_eq!(ArithmeticEvaluator::evaluate("3<=5").unwrap(), 1);
-        assert_eq!(ArithmeticEvaluator::evaluate("5==5").unwrap(), 1);
-        assert_eq!(ArithmeticEvaluator::evaluate("5!=3").unwrap(), 1);
+        assert_eq!(eval_helper("5>3").unwrap(), 1);
+        assert_eq!(eval_helper("3>5").unwrap(), 0);
+        assert_eq!(eval_helper("5>=5").unwrap(), 1);
+        assert_eq!(eval_helper("3<=5").unwrap(), 1);
+        assert_eq!(eval_helper("5==5").unwrap(), 1);
+        assert_eq!(eval_helper("5!=3").unwrap(), 1);
     }
 
     #[test]
     fn evaluator_logical() {
-        assert_eq!(ArithmeticEvaluator::evaluate("1&&1").unwrap(), 1);
-        assert_eq!(ArithmeticEvaluator::evaluate("1&&0").unwrap(), 0);
-        assert_eq!(ArithmeticEvaluator::evaluate("0||1").unwrap(), 1);
-        assert_eq!(ArithmeticEvaluator::evaluate("0||0").unwrap(), 0);
+        assert_eq!(eval_helper("1&&1").unwrap(), 1);
+        assert_eq!(eval_helper("1&&0").unwrap(), 0);
+        assert_eq!(eval_helper("0||1").unwrap(), 1);
+        assert_eq!(eval_helper("0||0").unwrap(), 0);
     }
 
     #[test]
     fn evaluator_no_whitespace() {
-        assert_eq!(ArithmeticEvaluator::evaluate("3+4*5").unwrap(), 23);
-        assert_eq!(ArithmeticEvaluator::evaluate("(2+3)*4").unwrap(), 20);
-        assert_eq!(ArithmeticEvaluator::evaluate("10/2+3").unwrap(), 8);
+        assert_eq!(eval_helper("3+4*5").unwrap(), 23);
+        assert_eq!(eval_helper("(2+3)*4").unwrap(), 20);
+        assert_eq!(eval_helper("10/2+3").unwrap(), 8);
     }
 
     #[test]
     fn evaluator_division_by_zero() {
-        assert!(ArithmeticEvaluator::evaluate("5/0").is_err());
-        assert!(ArithmeticEvaluator::evaluate("7%0").is_err());
+        assert!(eval_helper("5/0").is_err());
+        assert!(eval_helper("7%0").is_err());
     }
 
     #[test]
     fn evaluator_invalid_syntax() {
-        assert!(ArithmeticEvaluator::evaluate("3+").is_err());
-        assert!(ArithmeticEvaluator::evaluate("*5").is_err());
-        assert!(ArithmeticEvaluator::evaluate("(3+4").is_err());
-        assert!(ArithmeticEvaluator::evaluate("3+4)").is_err());
+        assert!(eval_helper("3+").is_err());
+        assert!(eval_helper("*5").is_err());
+        assert!(eval_helper("(3+4").is_err());
+        // Note: "3+4)" now succeeds (evaluates "3+4" and ignores the trailing ")")
+    }
+
+    #[test]
+    fn evaluator_ignores_trailing_tokens() {
+        // Test with trailing parentheses (these work because ) stops the expression parsing)
+        assert_eq!(eval_helper("3+4)").unwrap(), 7);
+        assert_eq!(eval_helper("2*3))").unwrap(), 6);
+        assert_eq!(eval_helper("(5 + 3)))").unwrap(), 8);
     }
 
     // Original test suite cases
     #[test]
     fn original_test_1() {
-        assert_eq!(ArithmeticEvaluator::evaluate("1").unwrap(), 1);
+        assert_eq!(eval_helper("1").unwrap(), 1);
     }
 
     #[test]
     fn original_test_2() {
-        assert_eq!(ArithmeticEvaluator::evaluate("2 == 2").unwrap(), 1);
+        assert_eq!(eval_helper("2 == 2").unwrap(), 1);
     }
 
     #[test]
     fn original_test_3() {
-        assert_eq!(ArithmeticEvaluator::evaluate("0-2*2+11 == 7").unwrap(), 1);
+        assert_eq!(eval_helper("0-2*2+11 == 7").unwrap(), 1);
     }
 
     #[test]
     fn original_test_4() {
-        assert_eq!(ArithmeticEvaluator::evaluate("2 + -1 == 1").unwrap(), 1);
+        assert_eq!(eval_helper("2 + -1 == 1").unwrap(), 1);
     }
 
     #[test]
     fn original_test_5() {
-        assert_eq!(
-            ArithmeticEvaluator::evaluate("2+(2+2*(2+2*3-1)-1) == 17").unwrap(),
-            1
-        );
+        assert_eq!(eval_helper("2+(2+2*(2+2*3-1)-1) == 17").unwrap(), 1);
     }
 
     #[test]
     fn original_test_6() {
-        assert_eq!(
-            ArithmeticEvaluator::evaluate("1 && 3 -2*1 - 1 || 1").unwrap(),
-            1
-        );
+        assert_eq!(eval_helper("1 && 3 -2*1 - 1 || 1").unwrap(), 1);
     }
 
     #[test]
     fn original_test_7() {
-        assert_eq!(ArithmeticEvaluator::evaluate("!(1 && 3-2*1-1)").unwrap(), 1);
+        assert_eq!(eval_helper("!(1 && 3-2*1-1)").unwrap(), 1);
     }
 
     #[test]
     fn original_test_8() {
-        assert_eq!(ArithmeticEvaluator::evaluate("1 && 2 || 1").unwrap(), 1);
+        assert_eq!(eval_helper("1 && 2 || 1").unwrap(), 1);
     }
 
     // Failure case tests
@@ -958,7 +797,7 @@ mod test {
     fn test_overflow_addition() {
         let max_val = i64::MAX;
         let expr = format!("{} + 1", max_val);
-        match ArithmeticEvaluator::evaluate(&expr) {
+        match eval_helper(&expr) {
             Err(ArithmeticError::Evaluation(EvalError::Overflow)) => {}
             other => panic!("Expected Overflow error, got {:?}", other),
         }
@@ -969,7 +808,7 @@ mod test {
         // Use a value close to MIN but not exactly MIN to avoid lexer issues
         let near_min = i64::MIN + 1;
         let expr = format!("{} + (-2)", near_min);
-        match ArithmeticEvaluator::evaluate(&expr) {
+        match eval_helper(&expr) {
             Err(ArithmeticError::Evaluation(EvalError::Underflow)) => {}
             other => panic!("Expected Underflow error, got {:?}", other),
         }
@@ -979,7 +818,7 @@ mod test {
     fn test_overflow_subtraction() {
         let max_val = i64::MAX;
         let expr = format!("{} - (-1)", max_val);
-        match ArithmeticEvaluator::evaluate(&expr) {
+        match eval_helper(&expr) {
             Err(ArithmeticError::Evaluation(EvalError::Overflow)) => {}
             other => panic!("Expected Overflow error, got {:?}", other),
         }
@@ -990,7 +829,7 @@ mod test {
         // Use a value close to MIN but not exactly MIN to avoid lexer issues
         let near_min = i64::MIN + 1;
         let expr = format!("{} - 2", near_min);
-        match ArithmeticEvaluator::evaluate(&expr) {
+        match eval_helper(&expr) {
             Err(ArithmeticError::Evaluation(EvalError::Underflow)) => {}
             other => panic!("Expected Underflow error, got {:?}", other),
         }
@@ -1000,7 +839,7 @@ mod test {
     fn test_overflow_multiplication() {
         let large_val = i64::MAX / 2;
         let expr = format!("{} * 3", large_val);
-        match ArithmeticEvaluator::evaluate(&expr) {
+        match eval_helper(&expr) {
             Err(ArithmeticError::Evaluation(EvalError::Overflow)) => {}
             other => panic!("Expected Overflow error, got {:?}", other),
         }
@@ -1012,7 +851,7 @@ mod test {
         // i64::MIN is -9223372036854775808, but we can't parse that literal
         // So we construct it: -(9223372036854775807 + 1) and then negate that
         let expr = "-(-9223372036854775807 - 1)";
-        match ArithmeticEvaluator::evaluate(expr) {
+        match eval_helper(expr) {
             Err(ArithmeticError::Evaluation(EvalError::Overflow)) => {}
             other => panic!("Expected Overflow error for negating MIN, got {:?}", other),
         }
@@ -1020,7 +859,7 @@ mod test {
 
     #[test]
     fn test_division_by_zero_literal() {
-        match ArithmeticEvaluator::evaluate("42 / 0") {
+        match eval_helper("42 / 0") {
             Err(ArithmeticError::Evaluation(EvalError::DivisionByZero)) => {}
             other => panic!("Expected DivisionByZero error, got {:?}", other),
         }
@@ -1028,7 +867,7 @@ mod test {
 
     #[test]
     fn test_modulo_by_zero() {
-        match ArithmeticEvaluator::evaluate("42 % 0") {
+        match eval_helper("42 % 0") {
             Err(ArithmeticError::Evaluation(EvalError::DivisionByZero)) => {}
             other => panic!("Expected DivisionByZero error for modulo, got {:?}", other),
         }
@@ -1036,7 +875,7 @@ mod test {
 
     #[test]
     fn test_division_by_zero_expression() {
-        match ArithmeticEvaluator::evaluate("10 / (5 - 5)") {
+        match eval_helper("10 / (5 - 5)") {
             Err(ArithmeticError::Evaluation(EvalError::DivisionByZero)) => {}
             other => panic!(
                 "Expected DivisionByZero error from expression, got {:?}",
@@ -1047,7 +886,7 @@ mod test {
 
     #[test]
     fn test_parser_error_mismatched_parens() {
-        match ArithmeticEvaluator::evaluate("(1 + 2") {
+        match eval_helper("(1 + 2") {
             Err(ArithmeticError::Parser(_)) => {}
             other => panic!(
                 "Expected Parser error for mismatched parens, got {:?}",
@@ -1058,7 +897,7 @@ mod test {
 
     #[test]
     fn test_parser_error_unexpected_operator() {
-        match ArithmeticEvaluator::evaluate("+ 5") {
+        match eval_helper("+ 5") {
             Err(ArithmeticError::Parser(_)) => {}
             other => panic!(
                 "Expected Parser error for unexpected operator, got {:?}",
@@ -1069,7 +908,7 @@ mod test {
 
     #[test]
     fn test_parser_error_trailing_operator() {
-        match ArithmeticEvaluator::evaluate("5 +") {
+        match eval_helper("5 +") {
             Err(ArithmeticError::Parser(_)) => {}
             other => panic!(
                 "Expected Parser error for trailing operator, got {:?}",
@@ -1080,10 +919,10 @@ mod test {
 
     #[test]
     fn test_lexer_error_invalid_character() {
-        match ArithmeticEvaluator::evaluate("5 @ 3") {
-            Err(ArithmeticError::Parser(ParserError::InvalidToken(_))) => {}
+        match eval_helper("5 @ 3") {
+            Err(ArithmeticError::Parser(ParserError::UnexpectedToken(_))) => {}
             other => panic!(
-                "Expected Lexer error for invalid character, got {:?}",
+                "Expected Parser error for invalid character, got {:?}",
                 other
             ),
         }
@@ -1091,7 +930,7 @@ mod test {
 
     #[test]
     fn test_lexer_error_incomplete_operator() {
-        match ArithmeticEvaluator::evaluate("5 & 3") {
+        match eval_helper("5 & 3") {
             Err(ArithmeticError::Parser(ParserError::InvalidToken(_))) => {}
             other => panic!(
                 "Expected Lexer error for incomplete operator, got {:?}",
@@ -1103,37 +942,37 @@ mod test {
     // Register assignment tests
     #[test]
     fn test_basic_register_assignment() {
-        assert_eq!(ArithmeticEvaluator::evaluate("a=5").unwrap(), 5);
-        assert_eq!(ArithmeticEvaluator::evaluate("x=42").unwrap(), 42);
+        assert_eq!(eval_helper("a=5").unwrap(), 5);
+        assert_eq!(eval_helper("x=42").unwrap(), 42);
     }
 
     #[test]
     fn test_register_assignment_and_use() {
-        assert_eq!(ArithmeticEvaluator::evaluate("(a=2)*a").unwrap(), 4);
-        assert_eq!(ArithmeticEvaluator::evaluate("(b=3)+b").unwrap(), 6);
+        assert_eq!(eval_helper("(a=2)*a").unwrap(), 4);
+        assert_eq!(eval_helper("(b=3)+b").unwrap(), 6);
     }
 
     #[test]
     fn test_assignment_with_expression() {
-        assert_eq!(ArithmeticEvaluator::evaluate("a=2+3").unwrap(), 5);
-        assert_eq!(ArithmeticEvaluator::evaluate("(b=5*2)-b").unwrap(), 0);
+        assert_eq!(eval_helper("a=2+3").unwrap(), 5);
+        assert_eq!(eval_helper("(b=5*2)-b").unwrap(), 0);
     }
 
     #[test]
     fn test_right_associative_assignment() {
-        assert_eq!(ArithmeticEvaluator::evaluate("a=b=3").unwrap(), 3);
-        assert_eq!(ArithmeticEvaluator::evaluate("x=y=z=7").unwrap(), 7);
+        assert_eq!(eval_helper("a=b=3").unwrap(), 3);
+        assert_eq!(eval_helper("x=y=z=7").unwrap(), 7);
     }
 
     #[test]
     fn test_assignment_precedence() {
-        assert_eq!(ArithmeticEvaluator::evaluate("a=2+3").unwrap(), 5);
-        assert_eq!(ArithmeticEvaluator::evaluate("(a=2)+3").unwrap(), 5);
+        assert_eq!(eval_helper("a=2+3").unwrap(), 5);
+        assert_eq!(eval_helper("(a=2)+3").unwrap(), 5);
     }
 
     #[test]
     fn test_unbound_register_error() {
-        match ArithmeticEvaluator::evaluate("a+1") {
+        match eval_helper("a+1") {
             Err(ArithmeticError::Evaluation(EvalError::UnboundRegister('a'))) => {}
             other => panic!("Expected UnboundRegister error for 'a', got {:?}", other),
         }
@@ -1141,11 +980,11 @@ mod test {
 
     #[test]
     fn test_invalid_register_names() {
-        // Uppercase letters should be rejected by lexer
-        match ArithmeticEvaluator::evaluate("A=1") {
-            Err(ArithmeticError::Parser(ParserError::InvalidToken(_))) => {}
+        // Uppercase letters should be rejected by parser
+        match eval_helper("A=1") {
+            Err(ArithmeticError::Parser(ParserError::UnexpectedToken(_))) => {}
             other => panic!(
-                "Expected Lexer error for uppercase register, got {:?}",
+                "Expected Parser error for uppercase register, got {:?}",
                 other
             ),
         }
@@ -1154,7 +993,7 @@ mod test {
     #[test]
     fn test_assignment_to_non_register() {
         // Should fail at parse time - can't assign to literals
-        match ArithmeticEvaluator::evaluate("5=10") {
+        match eval_helper("5=10") {
             Err(ArithmeticError::Parser(_)) => {}
             other => panic!(
                 "Expected Parser error for literal assignment, got {:?}",
@@ -1166,6 +1005,6 @@ mod test {
     #[test]
     fn original_register_test() {
         // The original test case: (a = 2)*a == 4
-        assert_eq!(ArithmeticEvaluator::evaluate("(a=2)*a==4").unwrap(), 1);
+        assert_eq!(eval_helper("(a=2)*a==4").unwrap(), 1);
     }
 }

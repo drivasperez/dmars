@@ -1,31 +1,15 @@
-use super::types::Opcode;
+use super::types::{Opcode, ParserError};
 use logos::Logos;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinaryOp {
-    Eq,
-    Ne,
-    Gte,
-    Lte,
-    And,
-    Or,
-    Mul,
-    Div,
-    Mod,
-    Add,
-    Sub,
-    Gt,
-    Lt,
-    Assign,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnaryOp {
-    Neg, // Unary minus
-    Not, // Unary NOT
+pub type Lexer<'input> = logos::Lexer<'input, Token<'input>>;
+impl ParserError {
+    fn from_lexer(lex: &mut Lexer<'_>) -> Self {
+        Self::InvalidToken(lex.slice().chars().next().unwrap().to_string())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Logos)]
+#[logos(skip r"[ \t\n\f]+", error(ParserError, ParserError::from_lexer))] // Skip whitespace
 pub enum Token<'s> {
     #[token("DAT", |_| Opcode::Dat, ignore(ascii_case))]
     #[token("MOV", |_| Opcode::Mov, ignore(ascii_case))]
@@ -58,8 +42,8 @@ pub enum Token<'s> {
     #[token(".")]
     Dot,
 
-    #[regex(r"-?[0-9]+", |lex| lex.slice().parse().unwrap_or(0))]
-    Number(i32),
+    #[regex(r"[0-9]+", |lex| lex.slice().parse().unwrap_or(0))]
+    Number(i64),
 
     #[token("#")]
     Hash,
@@ -79,10 +63,12 @@ pub enum Token<'s> {
     Slash,
     #[token("%")]
     Percent,
+    #[token("=")]
+    Eq,
     #[token("==")]
     EqEq,
     #[token("!=")]
-    Ne,
+    BangEq,
     #[token("<")]
     Lt,
     #[token(">")]
@@ -93,8 +79,46 @@ pub enum Token<'s> {
     Gte,
     #[token("!")]
     Bang,
+    #[token("&&")]
+    AndAnd,
+    #[token("||")]
+    OrOr,
+
     #[token("(")]
     LeftParen,
     #[token(")")]
     RightParen,
+}
+
+impl std::fmt::Display for Token<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Token::Identifier(id) => write!(f, "{}", id),
+            Token::Number(n) => write!(f, "{}", n),
+            Token::Plus => write!(f, "+"),
+            Token::Minus => write!(f, "-"),
+            Token::Star => write!(f, "*"),
+            Token::Slash => write!(f, "/"),
+            Token::Percent => write!(f, "%"),
+            Token::Eq => write!(f, "="),
+            Token::EqEq => write!(f, "=="),
+            Token::BangEq => write!(f, "!="),
+            Token::Lt => write!(f, "<"),
+            Token::Gt => write!(f, ">"),
+            Token::Lte => write!(f, "<="),
+            Token::Gte => write!(f, ">="),
+            Token::Bang => write!(f, "!"),
+            Token::LeftParen => write!(f, "("),
+            Token::RightParen => write!(f, ")"),
+            Token::At => write!(f, "@"),
+            Token::Hash => write!(f, "#"),
+            Token::Dollar => write!(f, "$"),
+            Token::Dot => write!(f, "."),
+            Token::Comma => write!(f, ","),
+            Token::Comment => write!(f, ";"),
+            Token::AndAnd => write!(f, "&&"),
+            Token::OrOr => write!(f, "||"),
+            Token::Opcode(opcode) => write!(f, "{}", opcode),
+        }
+    }
 }

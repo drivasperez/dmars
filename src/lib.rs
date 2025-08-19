@@ -1,5 +1,7 @@
 #![allow(dead_code)]
+#![allow(clippy::new_without_default)]
 
-mod assembler;
+pub mod assembler;
 
-pub use assembler::arith_eval::{ArithmeticError, ArithmeticEvaluator};
+pub use assembler::arith_eval::ArithmeticEvaluator;
+pub use assembler::types::ArithmeticError;
