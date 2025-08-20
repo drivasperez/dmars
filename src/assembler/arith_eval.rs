@@ -26,7 +26,7 @@
 //! ## Examples
 //! ```
 //! use dmars::ArithmeticEvaluator;
-//! use dmars::assembler::lexer::{Lexer, TokenBuffer};
+//! use dmars::assembler::lexer::{Lexer, TokenBuf};
 //!
 //! // Basic arithmetic
 //! let token_buffer = Lexer::lex("2 + 3 * 4").unwrap();
@@ -64,7 +64,7 @@
 
 use std::fmt;
 
-use crate::assembler::lexer::{Token, TokenBuffer, TokenKind};
+use crate::assembler::lexer::{Token, TokenBuf, TokenKind};
 use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 
 /// A stateless arithmetic expression evaluator.
@@ -204,25 +204,12 @@ impl ArithmeticEvaluator {
     /// let tokens = token_buffer.tokens();
     /// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
     /// ```
-    pub fn evaluate<'a>(
-        buffer: &TokenBuffer<'a>,
-        input: &'a [Token],
-    ) -> Result<i64, ArithmeticError> {
+    pub fn evaluate<'a>(buffer: &TokenBuf<'a>, input: &'a [Token]) -> Result<i64, ArithmeticError> {
         let instructions = Parser::parse(buffer, input)?;
         let mut registers = Registers::new();
         let result = execute_instructions(&instructions, &mut registers)?;
         Ok(result)
     }
-}
-
-#[inline(always)]
-fn parse_int(ident: &str) -> i64 {
-    let mut value = 0;
-    for c in ident.chars() {
-        value = value * 10 + c.to_digit(10).unwrap() as i64;
-    }
-
-    value
 }
 
 /// Executes a sequence of bytecode instructions using a stack-based virtual machine.
@@ -450,14 +437,14 @@ enum Instruction {
 // Lookup table for single-character tokens
 
 struct Parser<'a> {
-    token_buffer: &'a TokenBuffer<'a>,
+    token_buffer: &'a TokenBuf<'a>,
     tokens: &'a [Token],
     instructions: Vec<Instruction>,
     pos: usize,
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(buffer: &'a TokenBuffer, input: &'a [Token]) -> Self {
+    pub fn new(buffer: &'a TokenBuf, input: &'a [Token]) -> Self {
         // Pre-allocate instructions vec based on rough estimate of input length
         Parser {
             token_buffer: buffer,
@@ -468,7 +455,7 @@ impl<'a> Parser<'a> {
     }
 
     pub fn parse(
-        buffer: &'a TokenBuffer,
+        buffer: &'a TokenBuf,
         input: &'a [Token],
     ) -> Result<Vec<Instruction>, ParserError> {
         let mut parser = Parser::new(buffer, input);
@@ -502,8 +489,8 @@ impl<'a> Parser<'a> {
         match self.token_buffer.token_kind(next_token) {
             TokenKind::Number => {
                 let ident = self.token_buffer.token_value(next_token);
-                // TODO: Always an int, can handle faster
-                self.instructions.push(Instruction::Push(parse_int(ident)));
+                self.instructions
+                    .push(Instruction::Push(ident.parse().unwrap()));
             }
             TokenKind::Identifier => {
                 // Must be a single lower-case character
@@ -558,10 +545,10 @@ impl<'a> Parser<'a> {
             let op = match self.token_buffer.token_kind(token) {
                 TokenKind::EqEq => BinaryOp::Eq,
                 TokenKind::BangEq => BinaryOp::Ne,
-                TokenKind::Gte => BinaryOp::Gte,
-                TokenKind::Gt => BinaryOp::Gt,
-                TokenKind::Lt => BinaryOp::Lt,
-                TokenKind::Lte => BinaryOp::Lte,
+                TokenKind::RightAngleEq => BinaryOp::Gte,
+                TokenKind::RightAngle => BinaryOp::Gt,
+                TokenKind::LeftAngle => BinaryOp::Lt,
+                TokenKind::LeftAngleEq => BinaryOp::Lte,
                 TokenKind::AndAnd => BinaryOp::And,
                 TokenKind::OrOr => BinaryOp::Or,
                 TokenKind::Star => BinaryOp::Mul,

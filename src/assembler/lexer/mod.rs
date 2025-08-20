@@ -2,10 +2,10 @@ use crate::assembler::types::ParserError;
 mod jump_table;
 mod token;
 
-pub use token::{Token, TokenBuffer, TokenKind};
+pub use token::{Token, TokenBuf, TokenKind};
 
 pub struct Lexer<'s> {
-    pub tokens: TokenBuffer<'s>,
+    pub tokens: TokenBuf<'s>,
     pub start: usize,
 }
 
@@ -14,12 +14,12 @@ type LexResult<T> = Result<T, ParserError>;
 impl<'s> Lexer<'s> {
     fn new(source: &'s str) -> Lexer<'s> {
         Self {
-            tokens: TokenBuffer::new(source),
+            tokens: TokenBuf::new(source),
             start: 0,
         }
     }
 
-    pub fn lex(source: &'s str) -> LexResult<TokenBuffer<'s>> {
+    pub fn lex(source: &'s str) -> LexResult<TokenBuf<'s>> {
         let lexer = Lexer::new(source);
         lexer.lex_source()
     }
@@ -75,6 +75,42 @@ impl<'s> Lexer<'s> {
         Ok(self.add_token(token_type, start_offset, length as u32))
     }
 
+    fn add_modifier(&mut self) -> LexResult<Token> {
+        let start_offset = self.start as u32;
+        let (length, text) = {
+            // + 1 to offset to take the dot into account
+            let bytes = &self.input().as_bytes()[(self.start + 1)..];
+            let mut end = 0;
+
+            for &byte in bytes {
+                match byte {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' => end += 1,
+                    0x80.. => {
+                        // Non-ASCII in keyword position is an error
+                        let c = self.input()[self.start..].chars().next().unwrap();
+                        return Err(ParserError::InvalidToken(c.to_string()));
+                    }
+                    _ => break, // Whitespace or other delimiter
+                }
+            }
+
+            let keyword = &self.input()[self.start + 1..self.start + 1 + end];
+            (end, keyword)
+        };
+
+        let token_kind = match text {
+            t if t.eq_ignore_ascii_case("A") => TokenKind::DotA,
+            t if t.eq_ignore_ascii_case("B") => TokenKind::DotB,
+            t if t.eq_ignore_ascii_case("AB") => TokenKind::DotAB,
+            t if t.eq_ignore_ascii_case("X") => TokenKind::DotX,
+            t if t.eq_ignore_ascii_case("F") => TokenKind::DotF,
+            t if t.eq_ignore_ascii_case("I") => TokenKind::DotI,
+            _ => return Err(ParserError::InvalidToken(text.to_string())),
+        };
+
+        Ok(self.add_token(token_kind, start_offset, 1 + length as u32))
+    }
+
     fn add_identifier(&mut self) -> LexResult<Token> {
         let start_offset = self.start as u32;
         let (length, _) = self.scan_identifier()?;
@@ -103,9 +139,18 @@ impl<'s> Lexer<'s> {
         Ok(self.add_token(TokenKind::Number, start_offset, length as u32))
     }
 
-    fn add_comment(&mut self) -> LexResult<Token> {
+    fn add_comment_or_assert(&mut self) -> LexResult<Token> {
         // Skip the semicolon
         self.start += 1;
+
+        if self.input()[self.start..self.start + ("assert".len())].eq_ignore_ascii_case("assert") {
+            self.start += "assert".len();
+            return Ok(self.add_token(
+                TokenKind::Assert,
+                (self.start - 1) as u32,
+                ("assert".len() + 1) as u32,
+            ));
+        }
 
         let start_offset = self.start as u32;
         let bytes = self.input().as_bytes();
@@ -139,13 +184,38 @@ impl<'s> Lexer<'s> {
         let bytes = self.input().as_bytes();
         while self.start < bytes.len() {
             match bytes[self.start] {
-                b' ' | b'\t' | b'\n' | b'\r' | 0x0c => self.start += 1, // 0x0c is form feed
+                b' ' | b'\t' | 0x0c => self.start += 1, // 0x0c is form feed
                 _ => break,
             }
         }
     }
 
-    fn lex_source(mut self) -> LexResult<TokenBuffer<'s>> {
+    fn skip_whitespace_no_newline(&mut self) {
+        let bytes = self.input().as_bytes();
+        while self.start < bytes.len() {
+            match bytes[self.start] {
+                b' ' | b'\t' | 0x0c => self.start += 1, // 0x0c is form feed
+                _ => break,
+            }
+        }
+    }
+
+    fn add_newline(&mut self) -> LexResult<Token> {
+        let start_offset = self.start as u32;
+        let bytes = self.input().as_bytes();
+        
+        // Handle both \r\n and \n
+        let mut length = 1;
+        if self.start < bytes.len() && bytes[self.start] == b'\r' {
+            if self.start + 1 < bytes.len() && bytes[self.start + 1] == b'\n' {
+                length = 2; // \r\n
+            }
+        }
+        
+        Ok(self.add_token(TokenKind::Newline, start_offset, length))
+    }
+
+    fn lex_source(mut self) -> LexResult<TokenBuf<'s>> {
         while self.start < self.input().len() {
             // Skip any whitespace
             self.skip_whitespace();
@@ -167,18 +237,16 @@ impl<'s> Lexer<'s> {
 
 #[cfg(test)]
 mod tests {
-    use crate::assembler::types::Opcode;
 
     use super::*;
 
     #[test]
     fn test_single_byte_tokens() {
-        let tokens = Lexer::lex(",.$#@+-*/%=<>!()").expect("Lexing should succeed");
-        assert_eq!(tokens.len(), 16);
+        let tokens = Lexer::lex(",$#@+-*/%=<>!()[]{}").expect("Lexing should succeed");
+        assert_eq!(tokens.len(), 19);
 
         let expected = [
             TokenKind::Comma,
-            TokenKind::Dot,
             TokenKind::Dollar,
             TokenKind::Hash,
             TokenKind::At,
@@ -188,17 +256,45 @@ mod tests {
             TokenKind::Slash,
             TokenKind::Percent,
             TokenKind::Eq,
-            TokenKind::Lt,
-            TokenKind::Gt,
+            TokenKind::LeftAngle,
+            TokenKind::RightAngle,
             TokenKind::Bang,
             TokenKind::LeftParen,
             TokenKind::RightParen,
+            TokenKind::LeftSquare,
+            TokenKind::RightSquare,
+            TokenKind::LeftCurly,
+            TokenKind::RightCurly,
         ];
 
         for (i, &expected_kind) in expected.iter().enumerate() {
             let token = tokens.tokens()[i];
             assert_eq!(tokens.token_kind(token), expected_kind);
         }
+    }
+
+    #[test]
+    fn test_brackets_and_braces() {
+        let tokens = Lexer::lex("[ ] { }").unwrap();
+        assert_eq!(tokens.len(), 4);
+
+        let expected = [
+            TokenKind::LeftSquare,
+            TokenKind::RightSquare,
+            TokenKind::LeftCurly,
+            TokenKind::RightCurly,
+        ];
+
+        for (i, &expected_kind) in expected.iter().enumerate() {
+            let token = tokens.tokens()[i];
+            assert_eq!(tokens.token_kind(token), expected_kind);
+        }
+
+        // Check token content
+        assert_eq!(tokens.show_token(tokens.tokens()[0]), "[");
+        assert_eq!(tokens.show_token(tokens.tokens()[1]), "]");
+        assert_eq!(tokens.show_token(tokens.tokens()[2]), "{");
+        assert_eq!(tokens.show_token(tokens.tokens()[3]), "}");
     }
 
     #[test]
@@ -219,18 +315,19 @@ mod tests {
 
     #[test]
     fn test_opcodes() {
-        let tokens = Lexer::lex("MOV ADD mov add").unwrap();
-        assert_eq!(tokens.len(), 4);
+        let buf = Lexer::lex("MOV ADD mov add").unwrap();
+        assert_eq!(buf.len(), 4);
 
-        for i in 0..4 {
-            let token = tokens.tokens()[i];
-            let token_type = tokens.token_kind(token);
-            match token_type {
-                TokenKind::Opcode(Opcode::Mov) => assert!(i == 0 || i == 2),
-                TokenKind::Opcode(Opcode::Add) => assert!(i == 1 || i == 3),
-                _ => panic!("Expected opcode token"),
-            }
-        }
+        let tokens = buf.tokens();
+        assert_eq!(tokens[0].kind(&buf), TokenKind::Opcode);
+        assert_eq!(tokens[1].kind(&buf), TokenKind::Opcode);
+        assert_eq!(tokens[2].kind(&buf), TokenKind::Opcode);
+        assert_eq!(tokens[3].kind(&buf), TokenKind::Opcode);
+
+        assert_eq!(tokens[0].value(&buf), "MOV");
+        assert_eq!(tokens[1].value(&buf), "ADD");
+        assert_eq!(tokens[2].value(&buf), "mov");
+        assert_eq!(tokens[3].value(&buf), "add");
     }
 
     #[test]
@@ -257,7 +354,7 @@ mod tests {
         let mov_token = tokens.tokens()[1];
 
         assert_eq!(tokens.token_kind(comment_token), TokenKind::Comment);
-        assert_eq!(tokens.token_kind(mov_token), TokenKind::Opcode(Opcode::Mov));
+        assert_eq!(tokens.token_kind(mov_token), TokenKind::Opcode);
 
         assert_eq!(tokens.show_token(comment_token), " This is a comment");
     }
@@ -275,17 +372,121 @@ mod tests {
     #[test]
     fn test_whitespace_handling() {
         let tokens = Lexer::lex("  MOV\t123\n  ADD  ").unwrap();
-        assert_eq!(tokens.len(), 3);
+        assert_eq!(tokens.len(), 4); // Now includes newline token
 
-        assert_eq!(
-            tokens.token_kind(tokens.tokens()[0]),
-            TokenKind::Opcode(Opcode::Mov)
-        );
+        assert_eq!(tokens.token_kind(tokens.tokens()[0]), TokenKind::Opcode);
         assert_eq!(tokens.token_kind(tokens.tokens()[1]), TokenKind::Number);
-        assert_eq!(
-            tokens.token_kind(tokens.tokens()[2]),
-            TokenKind::Opcode(Opcode::Add)
-        );
+        assert_eq!(tokens.token_kind(tokens.tokens()[2]), TokenKind::Newline);
+        assert_eq!(tokens.token_kind(tokens.tokens()[3]), TokenKind::Opcode);
+    }
+
+    #[test]
+    fn test_modifier_tokens() {
+        let tokens = Lexer::lex(".A .B .AB .X .F .I").unwrap();
+        assert_eq!(tokens.len(), 6);
+
+        let expected = [
+            TokenKind::DotA,
+            TokenKind::DotB,
+            TokenKind::DotAB,
+            TokenKind::DotX,
+            TokenKind::DotF,
+            TokenKind::DotI,
+        ];
+
+        for (i, &expected_kind) in expected.iter().enumerate() {
+            let token = tokens.tokens()[i];
+            assert_eq!(tokens.token_kind(token), expected_kind);
+        }
+
+        // Check token content
+        assert_eq!(tokens.show_token(tokens.tokens()[0]), ".A");
+        assert_eq!(tokens.show_token(tokens.tokens()[1]), ".B");
+        assert_eq!(tokens.show_token(tokens.tokens()[2]), ".AB");
+        assert_eq!(tokens.show_token(tokens.tokens()[3]), ".X");
+        assert_eq!(tokens.show_token(tokens.tokens()[4]), ".F");
+        assert_eq!(tokens.show_token(tokens.tokens()[5]), ".I");
+    }
+
+    #[test]
+    fn test_modifier_tokens_case_insensitive() {
+        let tokens = Lexer::lex(".a .b .ab .x .f .i").unwrap();
+        assert_eq!(tokens.len(), 6);
+
+        let expected = [
+            TokenKind::DotA,
+            TokenKind::DotB,
+            TokenKind::DotAB,
+            TokenKind::DotX,
+            TokenKind::DotF,
+            TokenKind::DotI,
+        ];
+
+        for (i, &expected_kind) in expected.iter().enumerate() {
+            let token = tokens.tokens()[i];
+            assert_eq!(tokens.token_kind(token), expected_kind);
+        }
+
+        // Check token content (should preserve original case)
+        assert_eq!(tokens.show_token(tokens.tokens()[0]), ".a");
+        assert_eq!(tokens.show_token(tokens.tokens()[1]), ".b");
+        assert_eq!(tokens.show_token(tokens.tokens()[2]), ".ab");
+        assert_eq!(tokens.show_token(tokens.tokens()[3]), ".x");
+        assert_eq!(tokens.show_token(tokens.tokens()[4]), ".f");
+        assert_eq!(tokens.show_token(tokens.tokens()[5]), ".i");
+    }
+
+    #[test]
+    fn test_opcode_with_modifiers() {
+        let tokens = Lexer::lex("MOV.A ADD.B CMP.AB JMP.X DIV.F NOP.I").unwrap();
+        assert_eq!(tokens.len(), 12);
+
+        let expected = [
+            TokenKind::Opcode,
+            TokenKind::DotA,
+            TokenKind::Opcode,
+            TokenKind::DotB,
+            TokenKind::Opcode,
+            TokenKind::DotAB,
+            TokenKind::Opcode,
+            TokenKind::DotX,
+            TokenKind::Opcode,
+            TokenKind::DotF,
+            TokenKind::Opcode,
+            TokenKind::DotI,
+        ];
+
+        for (i, &expected_kind) in expected.iter().enumerate() {
+            let token = tokens.tokens()[i];
+            assert_eq!(tokens.token_kind(token), expected_kind);
+        }
+
+        // Check some token content
+        assert_eq!(tokens.show_token(tokens.tokens()[0]), "MOV");
+        assert_eq!(tokens.show_token(tokens.tokens()[1]), ".A");
+        assert_eq!(tokens.show_token(tokens.tokens()[2]), "ADD");
+        assert_eq!(tokens.show_token(tokens.tokens()[3]), ".B");
+        assert_eq!(tokens.show_token(tokens.tokens()[4]), "CMP");
+        assert_eq!(tokens.show_token(tokens.tokens()[5]), ".AB");
+    }
+
+    #[test]
+    fn test_invalid_modifier_tokens() {
+        // Invalid modifier should result in an error
+        let result = Lexer::lex(".Z");
+        assert!(result.is_err());
+        match result {
+            Err(ParserError::InvalidToken(msg)) => assert_eq!(msg, "Z"),
+            _ => panic!("Expected InvalidToken error for .Z"),
+        }
+
+        // Another invalid modifier
+        let result = Lexer::lex(".XY");
+        assert!(result.is_err());
+        match result {
+            Err(ParserError::InvalidToken(msg)) => assert_eq!(msg, "XY"),
+            _ => panic!("Expected InvalidToken error for .XY"),
+        }
     }
 
     #[test]
@@ -294,7 +495,7 @@ mod tests {
         assert_eq!(tokens.len(), 7);
 
         let expected_types = [
-            TokenKind::Opcode(Opcode::Mov),
+            TokenKind::Opcode,
             TokenKind::Dollar,
             TokenKind::Number,
             TokenKind::Comma,
@@ -317,8 +518,8 @@ mod tests {
         let expected_types = [
             TokenKind::EqEq,
             TokenKind::BangEq,
-            TokenKind::Lte,
-            TokenKind::Gte,
+            TokenKind::LeftAngleEq,
+            TokenKind::RightAngleEq,
             TokenKind::AndAnd,
             TokenKind::OrOr,
         ];
@@ -346,10 +547,10 @@ mod tests {
             TokenKind::EqEq,
             TokenKind::Bang,
             TokenKind::BangEq,
-            TokenKind::Lt,
-            TokenKind::Lte,
-            TokenKind::Gt,
-            TokenKind::Gte,
+            TokenKind::LeftAngle,
+            TokenKind::LeftAngleEq,
+            TokenKind::RightAngle,
+            TokenKind::RightAngleEq,
         ];
 
         for (i, &expected) in expected_types.iter().enumerate() {
@@ -364,10 +565,7 @@ mod tests {
         assert!(Lexer::lex("~").is_err());
         println!("Testing ^");
         assert!(Lexer::lex("^").is_err());
-        println!("Testing [");
-        assert!(Lexer::lex("[").is_err());
-        println!("Testing ]");
-        assert!(Lexer::lex("]").is_err());
+        // Note: [ and ] are now valid tokens, so removed from this test
     }
 
     #[test]

@@ -1,0 +1,475 @@
+use crate::assembler::{
+    lexer::{Token, TokenBuf, TokenKind},
+    types::{AddressMode, Modifier, Opcode, ParserError},
+};
+
+type ParseResult<T> = Result<T, ParserError>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Directive<'a> {
+    Author(&'a str),
+    Date(&'a str),
+    Name(&'a str),
+    Version(&'a str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AstNode<'s> {
+    Instruction {
+        labels: Vec<&'s str>,
+        opcode: Opcode,
+        modifier: Option<Modifier>,
+        a_field: Field<'s>,
+        b_field: Option<Field<'s>>,
+    },
+    Directive(Directive<'s>),
+    Label(&'s str),
+    Equ {
+        name: &'s str,
+        value: Expression<'s>,
+    },
+    For {
+        symbol: Option<String>,
+        count: Expression<'s>,
+        body: Vec<Token>, // Macros are text substitutions, not necessarily valid AST
+    },
+    Org(Expression<'s>),
+    End(Option<Expression<'s>>),
+    Assert(Expression<'s>),
+    Author(&'s str),
+    Date(&'s str),
+    Name(&'s str),
+    Version(&'s str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field<'s> {
+    pub mode: Option<AddressMode>,
+    pub expr: Expression<'s>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expression<'s> {
+    pub tokens: &'s [Token],
+}
+
+#[derive(Debug)]
+pub struct Parser<'s> {
+    tokens: &'s [Token],
+    curr: usize,
+}
+
+impl<'s> Parser<'s> {
+    fn new(tokens: &'s [Token]) -> Self {
+        Parser { tokens, curr: 0 }
+    }
+}
+
+impl<'s> Parser<'s> {
+    pub fn parse(buf: &'s TokenBuf<'s>, tokens: &'s [Token]) -> ParseResult<Vec<AstNode<'s>>> {
+        let mut parser = Parser::new(tokens);
+        let mut output = Vec::new();
+
+        loop {
+            // Skip any newlines at the beginning or between statements
+            while parser.peek().map(|t| t.kind(buf)) == Some(TokenKind::Newline) {
+                parser.next_token();
+            }
+
+            let token = match parser.peek() {
+                Some(token) => token,
+                None => break,
+            };
+
+            let kind = token.kind(buf);
+            let result = match kind {
+                TokenKind::Comment => parser.parse_comment(buf),
+                TokenKind::Opcode => parser.parse_instruction(buf),
+                TokenKind::Identifier => parser.parse_labeled_statement(buf),
+                TokenKind::Equ => parser.parse_equ(buf),
+                TokenKind::Org => parser.parse_org(buf),
+                TokenKind::End => parser.parse_end(buf),
+                _ => return Err(ParserError::UnexpectedToken(token.value(buf).to_string())),
+            }?;
+
+            if let Some(node) = result {
+                output.push(node);
+            }
+
+            // After parsing a statement, expect either newline or end of input
+            match parser.peek() {
+                None => break, // End of input is fine
+                Some(token) if token.kind(buf) == TokenKind::Newline => {
+                    // Newline is expected, continue to next iteration to consume it
+                    continue;
+                }
+                Some(token) => {
+                    // Unexpected token - should be newline or end of input
+                    return Err(ParserError::UnexpectedToken(token.value(buf).to_string()));
+                }
+            }
+        }
+
+        Ok(output)
+    }
+
+    pub fn parse_comment(&mut self, buf: &'s TokenBuf<'s>) -> ParseResult<Option<AstNode<'s>>> {
+        let token = self.expect_token(buf, &[TokenKind::Comment])?;
+        let comment = token.value(&buf).trim_start();
+        // TODO: I guess handle other whitespace
+        let (cmd, rest) = comment.split_once(' ').unwrap_or((comment, ""));
+
+        let node = match cmd {
+            cmd if cmd.eq_ignore_ascii_case("NAME") => {
+                let comment = rest.trim();
+                AstNode::Name(comment)
+            }
+            cmd if cmd.eq_ignore_ascii_case("AUTHOR") => {
+                let author = rest.trim();
+                AstNode::Author(author)
+            }
+            cmd if cmd.eq_ignore_ascii_case("DATE") => {
+                let license = rest.trim();
+                AstNode::Date(license)
+            }
+            cmd if cmd.eq_ignore_ascii_case("VERSION") => {
+                let version = rest.trim();
+                AstNode::Version(version)
+            }
+            _ => return Ok(None),
+        };
+
+        Ok(Some(node))
+    }
+
+    fn parse_instruction(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+        // This method now only handles instructions without labels
+        let opcode_s = self.expect_token(buf, &[TokenKind::Opcode])?.value(buf);
+        let opcode = Opcode::from_token_value(opcode_s);
+        let modifier = self.parse_modifier(buf).ok();
+
+        let a_field = self.parse_field(buf, &[TokenKind::Comma, TokenKind::Newline])?;
+
+        // Parse optional comma and B field
+        let b_field = if self.peek().map(|t| t.kind(buf)) == Some(TokenKind::Comma) {
+            self.expect_token(buf, &[TokenKind::Comma])?; // consume comma
+            Some(self.parse_field(buf, &[TokenKind::Newline])?)
+        } else {
+            None
+        };
+
+        let instruction = AstNode::Instruction {
+            labels: Vec::new(),
+            opcode,
+            modifier,
+            a_field,
+            b_field,
+        };
+
+        Ok(Some(instruction))
+    }
+
+    fn parse_labeled_statement(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+        let mut labels = Vec::new();
+
+        // Collect all consecutive labels
+        while let Some(token) = self.peek() {
+            if token.kind(buf) == TokenKind::Identifier {
+                let label_token = self.next_token().unwrap();
+                labels.push(label_token.value(buf));
+            } else {
+                break;
+            }
+        }
+
+        // Check what follows the labels
+        match self.peek() {
+            Some(token) if token.kind(buf) == TokenKind::Opcode => {
+                // Labels followed by instruction
+                let opcode_s = self.expect_token(buf, &[TokenKind::Opcode])?.value(buf);
+                let opcode = Opcode::from_token_value(opcode_s);
+                let modifier = self.parse_modifier(buf).ok();
+
+                let a_field = self.parse_field(buf, &[TokenKind::Comma, TokenKind::Newline])?;
+
+                // Parse optional comma and B field
+                let b_field = if self.peek().map(|t| t.kind(buf)) == Some(TokenKind::Comma) {
+                    self.expect_token(buf, &[TokenKind::Comma])?; // consume comma
+                    Some(self.parse_field(buf, &[TokenKind::Newline])?)
+                } else {
+                    None
+                };
+
+                let instruction = AstNode::Instruction {
+                    labels,
+                    opcode,
+                    modifier,
+                    a_field,
+                    b_field,
+                };
+
+                Ok(Some(instruction))
+            }
+            Some(token) if token.kind(buf) == TokenKind::Equ => {
+                // Labels followed by EQU
+                self.expect_token(buf, &[TokenKind::Equ])?; // consume EQU token
+                let value = self.parse_expression(buf, &[TokenKind::Newline])?;
+
+                // For now, just use the first label as the EQU name
+                if let Some(name) = labels.first() {
+                    Ok(Some(AstNode::Equ { name, value }))
+                } else {
+                    Err(ParserError::UnexpectedToken(
+                        "EQU without label".to_string(),
+                    ))
+                }
+            }
+            _ => {
+                // Standalone labels - for now just take the last one as a Label node
+                if let Some(last_label) = labels.last() {
+                    Ok(Some(AstNode::Label(last_label)))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    fn parse_equ(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+        // EQU without labels (shouldn't happen in valid redcode, but handle it)
+        self.expect_token(buf, &[TokenKind::Equ])?;
+        let value = self.parse_expression(buf, &[TokenKind::Newline])?;
+
+        // This creates an anonymous EQU - probably an error in practice
+        Ok(Some(AstNode::Equ { name: "", value }))
+    }
+
+    fn parse_org(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+        self.expect_token(buf, &[TokenKind::Org])?;
+        let addr = self.parse_expression(buf, &[TokenKind::Newline])?;
+        Ok(Some(AstNode::Org(addr)))
+    }
+
+    fn parse_end(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+        self.expect_token(buf, &[TokenKind::End])?;
+
+        // END can optionally have an expression for start address
+        let start_addr =
+            if self.peek().is_some() && self.peek().unwrap().kind(buf) != TokenKind::Newline {
+                Some(self.parse_expression(buf, &[TokenKind::Newline])?)
+            } else {
+                None
+            };
+
+        Ok(Some(AstNode::End(start_addr)))
+    }
+
+    fn parse_field(
+        &mut self,
+        buf: &'s TokenBuf,
+        terminators: &[TokenKind],
+    ) -> ParseResult<Field<'s>> {
+        let mode = self.parse_address_mode(buf).ok();
+        let expr = self.parse_expression(buf, terminators)?;
+        Ok(Field { mode, expr })
+    }
+
+    fn parse_expression(
+        &mut self,
+        buf: &'s TokenBuf,
+        terminators: &[TokenKind],
+    ) -> ParseResult<Expression<'s>> {
+        let start = self.curr;
+
+        // Ensure we have at least one token to start with
+        if self.peek().is_none() {
+            return Err(ParserError::UnexpectedEof);
+        }
+
+        // Consume tokens until we hit a terminator or EOF
+        while let Some(token) = self.peek() {
+            let kind = token.kind(buf);
+
+            // Stop if we encounter any of the terminating tokens
+            if terminators.contains(&kind) {
+                break;
+            }
+
+            self.next_token().unwrap();
+        }
+
+        let slice = &self.tokens[start..self.curr];
+
+        // Ensure we consumed at least one token
+        if slice.is_empty() {
+            return Err(ParserError::UnexpectedEof);
+        }
+
+        let expr = Expression { tokens: slice };
+
+        Ok(expr)
+    }
+
+    fn parse_address_mode(&mut self, buf: &TokenBuf) -> ParseResult<AddressMode> {
+        let token = self.peek().ok_or(ParserError::UnexpectedEof)?;
+
+        // #       immediate
+        // $       direct
+        // @       indirect using B-field
+        // <       predecrement indirect using B-field
+        // >       postincrement indirect using B-field
+        // *       indirect using A-field
+        // {       predecrement indirect using A-field
+        // }       postincrement indirect using A-field
+        let address_mode = match token.kind(buf) {
+            TokenKind::Hash => AddressMode::Immediate,
+            TokenKind::Dollar => AddressMode::Direct,
+            TokenKind::At => AddressMode::IndirectB,
+            TokenKind::LeftAngle => AddressMode::PreDecrIndirectB,
+            TokenKind::RightAngle => AddressMode::PostIncrIndirectB,
+            TokenKind::Star => AddressMode::IndirectA,
+            TokenKind::LeftCurly => AddressMode::PreDecrIndirectA,
+            TokenKind::RightCurly => AddressMode::PostIncrIndirectA,
+            _ => return Err(ParserError::UnexpectedToken(token.value(buf).to_string())),
+        };
+
+        self.next_token()
+            .expect("Peeked so we know there's a token");
+        Ok(address_mode)
+    }
+
+    pub fn parse_modifier(&mut self, buf: &TokenBuf) -> ParseResult<Modifier> {
+        // Peek first to see if there's a modifier token
+        let token = self.peek().ok_or(ParserError::UnexpectedEof)?;
+
+        let modifier = match token.kind(buf) {
+            TokenKind::DotA => Modifier::A,
+            TokenKind::DotB => Modifier::B,
+            TokenKind::DotAB => Modifier::AB,
+            TokenKind::DotBA => Modifier::BA,
+            TokenKind::DotF => Modifier::F,
+            TokenKind::DotX => Modifier::X,
+            TokenKind::DotI => Modifier::I,
+            _ => return Err(ParserError::UnexpectedToken(token.value(buf).to_string())),
+        };
+
+        // Only consume the token if we found a valid modifier
+        self.next_token();
+        Ok(modifier)
+    }
+
+    pub fn expect_token(&mut self, buf: &TokenBuf, kinds: &[TokenKind]) -> ParseResult<Token> {
+        let token = self.next_token().ok_or(ParserError::UnexpectedEof)?;
+        for &kind in kinds {
+            if token.kind(buf) == kind {
+                return Ok(token);
+            }
+        }
+        Err(ParserError::UnexpectedToken(
+            buf.show_token(token).to_string(),
+        ))
+    }
+
+    pub fn peek(&self) -> Option<Token> {
+        self.tokens.get(self.curr).cloned()
+    }
+
+    pub fn next_token(&mut self) -> Option<Token> {
+        let token = self.tokens.get(self.curr).cloned();
+        self.curr += 1;
+        token
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assembler::lexer::Lexer;
+    // Note: These imports are available for future test expansions
+
+    fn test_parse_succeeds(source: &str) {
+        let tokens_buf = Lexer::lex(source).unwrap();
+        let tokens = tokens_buf.tokens();
+        let result = Parser::parse(&tokens_buf, tokens);
+        assert!(
+            result.is_ok(),
+            "Failed to parse: {} - Error: {:?}",
+            source,
+            result.err()
+        );
+    }
+
+    fn test_parse_fails(source: &str) {
+        let tokens_buf = Lexer::lex(source).unwrap();
+        let tokens = tokens_buf.tokens();
+        let result = Parser::parse(&tokens_buf, tokens);
+        assert!(result.is_err(), "Expected parse failure for: {}", source);
+    }
+
+    #[test]
+    fn test_basic_instructions() {
+        test_parse_succeeds("mov 0, 1");
+        test_parse_succeeds("loop mov 0, 1");
+        test_parse_succeeds("start\nloop mov 0, 1");
+        test_parse_succeeds("mov.ab 0, 1");
+        test_parse_succeeds("jmp 0");
+        test_parse_succeeds("mov #0, $1");
+    }
+
+    #[test]
+    fn test_all_opcodes() {
+        let opcodes = [
+            "dat", "mov", "add", "sub", "mul", "div", "mod", "jmp", "jmz", "jmn", "djn", "spl",
+            "slt", "cmp", "seq", "sne", "nop", "ldp", "stp",
+        ];
+
+        for opcode_str in opcodes {
+            test_parse_succeeds(&format!("{} 0", opcode_str));
+        }
+    }
+
+    #[test]
+    fn test_opcode_case_insensitive() {
+        test_parse_succeeds("MOV 0, 1");
+        test_parse_succeeds("mov 0, 1");
+        test_parse_succeeds("MoV 0, 1");
+        test_parse_succeeds("mOv 0, 1");
+    }
+
+    #[test]
+    fn test_pseudo_opcodes() {
+        test_parse_succeeds("MAXLEN equ 100");
+        test_parse_succeeds("org 0");
+        test_parse_succeeds("end");
+        test_parse_succeeds("end main");
+    }
+
+    #[test]
+    fn test_comment_directives() {
+        test_parse_succeeds(";name Test Warrior");
+        test_parse_succeeds(";author John Doe");
+        test_parse_succeeds(";date 2023");
+        test_parse_succeeds(";version 1.0");
+    }
+
+    #[test]
+    fn test_integration_examples() {
+        // Classic imp from redcode reference
+        test_parse_succeeds("imp mov imp, imp + 1");
+
+        // Simple dwarf program
+        let source = r#"
+            start mov 0, 2
+            loop  add #4, 3
+                  mov 2, @2
+                  jmp loop
+        "#;
+        test_parse_succeeds(source);
+    }
+
+    #[test]
+    fn test_error_cases() {
+        test_parse_fails("xyz 0, 1"); // Invalid opcode
+        test_parse_fails("mov"); // Missing operand
+    }
+}

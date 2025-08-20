@@ -1,12 +1,9 @@
-use crate::assembler::types::Opcode;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TokenKind {
-    Opcode(Opcode),
+    Opcode,
     Comment,
     Identifier,
     Comma,
-    Dot,
     Number,
     Hash,
     Dollar,
@@ -19,16 +16,41 @@ pub enum TokenKind {
     Eq,
     EqEq,
     BangEq,
-    Lt,
-    Gt,
-    Lte,
-    Gte,
+    LeftAngle,
+    RightAngle,
+    LeftAngleEq,
+    RightAngleEq,
     Bang,
     AndAnd,
     OrOr,
     LeftParen,
     RightParen,
+    LeftSquare,
+    RightSquare,
+    LeftCurly,
+    RightCurly,
+
+    // Modifiers
+    DotA,
+    DotB,
+    DotAB,
+    DotBA,
+    DotF,
+    DotX,
+    DotI,
+
+    // Non-opcode keywords
+    End,
+    Equ,
+    For,
+    Org,
+    Rof,
+    Assert,
+
+    // Statement separator
+    Newline,
 }
+
 
 /// Flyweight token struct
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,13 +58,29 @@ pub struct Token {
     idx: u32,
 }
 
+impl Token {
+    pub fn value<'a>(&self, buffer: &'a TokenBuf<'a>) -> &'a str {
+        buffer.token_value(*self)
+    }
+
+    pub fn kind(&self, buffer: &TokenBuf<'_>) -> TokenKind {
+        buffer.token_kind(*self)
+    }
+
+    pub fn span(&self, buffer: &TokenBuf<'_>) -> (usize, usize) {
+        let start = buffer.offsets[self.idx as usize];
+        let end = start + buffer.lengths[self.idx as usize];
+        (start as usize, end as usize)
+    }
+}
+
 /// Guestimate how many tokens this code will produce.
 fn guess_buffer_size(source: &str) -> usize {
     source.len()
 }
 
-#[derive(Default)]
-pub struct TokenBuffer<'a> {
+#[derive(Default, Debug)]
+pub struct TokenBuf<'a> {
     source: &'a str,
     tokens: Vec<Token>,
     /// Type of each token.
@@ -53,7 +91,7 @@ pub struct TokenBuffer<'a> {
     lengths: Vec<u32>,
 }
 
-impl<'a> TokenBuffer<'a> {
+impl<'a> TokenBuf<'a> {
     pub(super) fn new(source: &'a str) -> Self {
         Self {
             source,
@@ -66,6 +104,10 @@ impl<'a> TokenBuffer<'a> {
 
     pub fn source(&self) -> &'a str {
         self.source
+    }
+
+    pub fn token(&self, idx: usize) -> Option<Token> {
+        self.tokens.get(idx).cloned()
     }
 
     pub fn tokens(&self) -> &[Token] {
@@ -84,16 +126,16 @@ impl<'a> TokenBuffer<'a> {
         token
     }
 
-    pub fn token_offset(&self, tok: Token) -> u32 {
-        self.offsets[tok.idx as usize]
+    pub fn token_offset(&self, token: Token) -> u32 {
+        self.offsets[token.idx as usize]
     }
 
-    pub fn token_length(&self, tok: Token) -> u32 {
-        self.lengths[tok.idx as usize]
+    pub fn token_length(&self, token: Token) -> u32 {
+        self.lengths[token.idx as usize]
     }
 
-    pub fn token_kind(&self, tok: Token) -> TokenKind {
-        self.types[tok.idx as usize]
+    pub fn token_kind(&self, token: Token) -> TokenKind {
+        self.types[token.idx as usize]
     }
 
     pub fn token_value(&self, tok: Token) -> &str {

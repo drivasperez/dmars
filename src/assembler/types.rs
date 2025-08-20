@@ -1,5 +1,13 @@
 use thiserror::Error;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warrior {
+    pub name: Option<String>,
+    pub date: Option<String>,
+    pub author: Option<String>,
+    pub instructions: Vec<Instruction>,
+}
+
 #[derive(Debug, Clone, Hash, Copy, PartialEq, Eq)]
 pub enum Opcode {
     Add,
@@ -15,11 +23,39 @@ pub enum Opcode {
     Mul,
     Sub,
     Spl,
+    Slt,
     Seq,
     Sne,
     Nop,
     Ldp,
     Stp,
+}
+
+impl Opcode {
+    pub fn from_token_value(value: &str) -> Self {
+        match value {
+            code if code.eq_ignore_ascii_case("DAT") => Opcode::Dat,
+            code if code.eq_ignore_ascii_case("MOV") => Opcode::Mov,
+            code if code.eq_ignore_ascii_case("ADD") => Opcode::Add,
+            code if code.eq_ignore_ascii_case("SUB") => Opcode::Sub,
+            code if code.eq_ignore_ascii_case("CMP") => Opcode::Cmp,
+            code if code.eq_ignore_ascii_case("JMP") => Opcode::Jmp,
+            code if code.eq_ignore_ascii_case("JMZ") => Opcode::Jmz,
+            code if code.eq_ignore_ascii_case("JMN") => Opcode::Jmn,
+            code if code.eq_ignore_ascii_case("DJN") => Opcode::Djn,
+            code if code.eq_ignore_ascii_case("SPL") => Opcode::Spl,
+            code if code.eq_ignore_ascii_case("SLT") => Opcode::Slt,
+            code if code.eq_ignore_ascii_case("MUL") => Opcode::Mul,
+            code if code.eq_ignore_ascii_case("DIV") => Opcode::Div,
+            code if code.eq_ignore_ascii_case("MOD") => Opcode::Mod,
+            code if code.eq_ignore_ascii_case("SEQ") => Opcode::Seq,
+            code if code.eq_ignore_ascii_case("SNE") => Opcode::Sne,
+            code if code.eq_ignore_ascii_case("NOP") => Opcode::Nop,
+            code if code.eq_ignore_ascii_case("LDP") => Opcode::Ldp,
+            code if code.eq_ignore_ascii_case("STP") => Opcode::Stp,
+            _ => panic!("Invalid instruction format"),
+        }
+    }
 }
 
 impl std::fmt::Display for Opcode {
@@ -35,6 +71,7 @@ impl std::fmt::Display for Opcode {
             Opcode::Jmn => write!(f, "JMN"),
             Opcode::Djn => write!(f, "DJN"),
             Opcode::Spl => write!(f, "SPL"),
+            Opcode::Slt => write!(f, "SLT"),
             Opcode::Mul => write!(f, "MUL"),
             Opcode::Div => write!(f, "DIV"),
             Opcode::Mod => write!(f, "MOD"),
@@ -49,11 +86,14 @@ impl std::fmt::Display for Opcode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddressMode {
-    Immediate, // #
-    Direct,    // $
-    Indirect,  // @
-    Predecr,   // <
-    Postinc,   // >
+    Immediate,         //                               #
+    Direct,            // $
+    IndirectB,         // @
+    PreDecrIndirectB,  // <
+    PostIncrIndirectB, // >
+    IndirectA,         // *
+    PreDecrIndirectA,  // {
+    PostIncrIndirectA, // }
 }
 
 impl std::fmt::Display for AddressMode {
@@ -61,9 +101,12 @@ impl std::fmt::Display for AddressMode {
         match self {
             AddressMode::Immediate => write!(f, "#"),
             AddressMode::Direct => write!(f, "$"),
-            AddressMode::Indirect => write!(f, "@"),
-            AddressMode::Predecr => write!(f, "<"),
-            AddressMode::Postinc => write!(f, ">"),
+            AddressMode::IndirectB => write!(f, "@"),
+            AddressMode::PreDecrIndirectB => write!(f, "<"),
+            AddressMode::PostIncrIndirectB => write!(f, ">"),
+            AddressMode::IndirectA => write!(f, "*"),
+            AddressMode::PreDecrIndirectA => write!(f, "{{"),
+            AddressMode::PostIncrIndirectA => write!(f, "}}"),
         }
     }
 }
@@ -120,7 +163,7 @@ impl std::fmt::Display for Instruction {
     }
 }
 
-#[derive(Default, Debug, PartialEq, Eq, Error, Clone)]
+#[derive(Debug, PartialEq, Eq, Error, Clone)]
 pub enum ParserError {
     #[error("Unexpected token: {0:?}")]
     UnexpectedToken(String),
@@ -128,9 +171,10 @@ pub enum ParserError {
     InvalidToken(String),
     #[error("Invalid byte: '{0}'")]
     InvalidByte(u8),
-    #[default]
-    #[error("Other error")]
-    Other,
+    #[error("Unexpected end of file")]
+    UnexpectedEof,
+    #[error("Invalid instruction format")]
+    InvalidInstructionFormat,
 }
 
 #[derive(Debug, Error)]
