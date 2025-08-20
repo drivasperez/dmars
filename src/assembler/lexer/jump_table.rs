@@ -1,5 +1,5 @@
 use crate::assembler::{
-    lexer2::{Token, TokenKind},
+    lexer::{Token, TokenKind},
     types::{Opcode, ParserError},
 };
 
@@ -35,7 +35,7 @@ const ERR: ByteHandler = |lex| {
 };
 
 const UNX: ByteHandler = |lex| {
-    let c = &lex.input[lex.start..]
+    let c = &lex.tokens.source()[lex.start..]
         .chars()
         .next()
         .expect("We just encountered a character");

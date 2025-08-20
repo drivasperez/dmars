@@ -26,28 +26,34 @@
 //! ## Examples
 //! ```
 //! use dmars::ArithmeticEvaluator;
-//! use dmars::assembler::lexer::Token;
-//! use logos::Logos;
+//! use dmars::assembler::lexer::{Lexer, TokenBuffer};
 //!
 //! // Basic arithmetic
-//! let mut lexer = Token::lexer("2 + 3 * 4");
-//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 14);
-//! let mut lexer = Token::lexer("(2 + 3) * 4");
-//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 20);
+//! let token_buffer = Lexer::lex("2 + 3 * 4").unwrap();
+//! let tokens = token_buffer.tokens();
+//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 14);
+//! let token_buffer = Lexer::lex("(2 + 3) * 4").unwrap();
+//! let tokens = token_buffer.tokens();
+//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 20);
 //!
 //! // Comparisons and logical operations
-//! let mut lexer = Token::lexer("5 > 3");
-//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
-//! let mut lexer = Token::lexer("1 && 0");
-//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 0);
-//! let mut lexer = Token::lexer("!0");
-//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
+//! let token_buffer = Lexer::lex("5 > 3").unwrap();
+//! let tokens = token_buffer.tokens();
+//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
+//! let token_buffer = Lexer::lex("1 && 0").unwrap();
+//! let tokens = token_buffer.tokens();
+//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 0);
+//! let token_buffer = Lexer::lex("!0").unwrap();
+//! let tokens = token_buffer.tokens();
+//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
 //!
 //! // Register variables
-//! let mut lexer = Token::lexer("(a=2)*a");
-//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 4);
-//! let mut lexer = Token::lexer("a=b=5");
-//! assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
+//! let token_buffer = Lexer::lex("(a=2)*a").unwrap();
+//! let tokens = token_buffer.tokens();
+//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 4);
+//! let token_buffer = Lexer::lex("a=b=5").unwrap();
+//! let tokens = token_buffer.tokens();
+//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
 //! ```
 //!
 //! ## Error Handling
@@ -56,9 +62,9 @@
 //! - **Evaluation errors**: Division by zero, integer overflow/underflow, unbound registers
 //! - **Lexer errors**: Invalid characters or incomplete operators
 
-use std::{fmt, iter::Peekable};
+use std::fmt;
 
-use crate::assembler::lexer::{Lexer, Token};
+use crate::assembler::lexer::{Token, TokenBuffer, TokenKind};
 use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 
 /// A stateless arithmetic expression evaluator.
@@ -72,54 +78,62 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 /// Basic arithmetic operations:
 /// ```
 /// use dmars::ArithmeticEvaluator;
-/// use dmars::assembler::lexer::Token;
-/// use logos::Logos;
+/// use dmars::assembler::lexer::Lexer;
 ///
-/// let mut lexer = Token::lexer("2 + 3");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
-/// let mut lexer = Token::lexer("10 / 2");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
-/// let mut lexer = Token::lexer("2 * 3 + 4");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 10);
+/// let token_buffer = Lexer::lex("2 + 3").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
+/// let token_buffer = Lexer::lex("10 / 2").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
+/// let token_buffer = Lexer::lex("2 * 3 + 4").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 10);
 /// ```
 ///
 /// Expressions with parentheses:
 /// ```
 /// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Token;
-/// # use logos::Logos;
-/// let mut lexer = Token::lexer("(2 + 3) * 4");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 20);
-/// let mut lexer = Token::lexer("2 * (3 + 4)");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 14);
+/// # use dmars::assembler::lexer::Lexer;
+/// let token_buffer = Lexer::lex("(2 + 3) * 4").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 20);
+/// let token_buffer = Lexer::lex("2 * (3 + 4)").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 14);
 /// ```
 ///
 /// Comparison and logical operations:
 /// ```
 /// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Token;
-/// # use logos::Logos;
-/// let mut lexer = Token::lexer("5 > 3");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
-/// let mut lexer = Token::lexer("2 == 2");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
-/// let mut lexer = Token::lexer("1 && 0");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 0);
-/// let mut lexer = Token::lexer("!0");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
+/// # use dmars::assembler::lexer::Lexer;
+/// let token_buffer = Lexer::lex("5 > 3").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
+/// let token_buffer = Lexer::lex("2 == 2").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
+/// let token_buffer = Lexer::lex("1 && 0").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 0);
+/// let token_buffer = Lexer::lex("!0").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
 /// ```
 ///
 /// Register variables and assignment:
 /// ```
 /// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Token;
-/// # use logos::Logos;
-/// let mut lexer = Token::lexer("a = 5");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
-/// let mut lexer = Token::lexer("(a=2)*a");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 4);
-/// let mut lexer = Token::lexer("a=b=c=7");
-/// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 7);
+/// # use dmars::assembler::lexer::Lexer;
+/// let token_buffer = Lexer::lex("a = 5").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
+/// let token_buffer = Lexer::lex("(a=2)*a").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 4);
+/// let token_buffer = Lexer::lex("a=b=c=7").unwrap();
+/// let tokens = token_buffer.tokens();
+/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 7);
 /// ```
 ///
 /// # Errors
@@ -128,29 +142,29 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 ///
 /// ```should_panic
 /// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Token;
-/// # use logos::Logos;
+/// # use dmars::assembler::lexer::Lexer;
 /// // Division by zero
-/// let mut lexer = Token::lexer("5 / 0");
-/// ArithmeticEvaluator::evaluate(&mut lexer).unwrap();
+/// let token_buffer = Lexer::lex("5 / 0").unwrap();
+/// let tokens = token_buffer.tokens();
+/// ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap();
 /// ```
 ///
 /// ```should_panic
 /// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Token;
-/// # use logos::Logos;
+/// # use dmars::assembler::lexer::Lexer;
 /// // Unbound register
-/// let mut lexer = Token::lexer("a + 1");
-/// ArithmeticEvaluator::evaluate(&mut lexer).unwrap();
+/// let token_buffer = Lexer::lex("a + 1").unwrap();
+/// let tokens = token_buffer.tokens();
+/// ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap();
 /// ```
 ///
 /// ```should_panic
 /// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Token;
-/// # use logos::Logos;
+/// # use dmars::assembler::lexer::Lexer;
 /// // Invalid syntax
-/// let mut lexer = Token::lexer("2 +");
-/// ArithmeticEvaluator::evaluate(&mut lexer).unwrap();
+/// let token_buffer = Lexer::lex("2 +").unwrap();
+/// let tokens = token_buffer.tokens();
+/// ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap();
 /// ```
 pub struct ArithmeticEvaluator;
 
@@ -173,27 +187,42 @@ impl ArithmeticEvaluator {
     ///
     /// ```
     /// use dmars::ArithmeticEvaluator;
-    /// use dmars::assembler::lexer::Token;
-    /// use logos::Logos;
+    /// use dmars::assembler::lexer::Lexer;
     ///
     /// // Simple arithmetic
-    /// let mut lexer = Token::lexer("3 + 4");
-    /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 7);
+    /// let token_buffer = Lexer::lex("3 + 4").unwrap();
+    /// let tokens = token_buffer.tokens();
+    /// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 7);
     ///
     /// // With operator precedence
-    /// let mut lexer = Token::lexer("2 + 3 * 4");
-    /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 14);
+    /// let token_buffer = Lexer::lex("2 + 3 * 4").unwrap();
+    /// let tokens = token_buffer.tokens();
+    /// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 14);
     ///
     /// // With register assignment
-    /// let mut lexer = Token::lexer("(x=10) / 2");
-    /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
+    /// let token_buffer = Lexer::lex("(x=10) / 2").unwrap();
+    /// let tokens = token_buffer.tokens();
+    /// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
     /// ```
-    pub fn evaluate<'input>(input: &'input mut Lexer<'input>) -> Result<i64, ArithmeticError> {
-        let instructions = Parser::parse(input)?;
+    pub fn evaluate<'a>(
+        buffer: &TokenBuffer<'a>,
+        input: &'a [Token],
+    ) -> Result<i64, ArithmeticError> {
+        let instructions = Parser::parse(buffer, input)?;
         let mut registers = Registers::new();
         let result = execute_instructions(&instructions, &mut registers)?;
         Ok(result)
     }
+}
+
+#[inline(always)]
+fn parse_int(ident: &str) -> i64 {
+    let mut value = 0;
+    for c in ident.chars() {
+        value = value * 10 + c.to_digit(10).unwrap() as i64;
+    }
+
+    value
 }
 
 /// Executes a sequence of bytecode instructions using a stack-based virtual machine.
@@ -282,26 +311,6 @@ impl BinaryOp {
             BinaryOp::Assign => right_assoc(1), // Lowest precedence, right-associative
         }
     }
-
-    pub fn convert_from_token(token: &Token) -> Option<Self> {
-        match token {
-            Token::EqEq => Some(BinaryOp::Eq),
-            Token::BangEq => Some(BinaryOp::Ne),
-            Token::Gte => Some(BinaryOp::Gte),
-            Token::Lte => Some(BinaryOp::Lte),
-            Token::AndAnd => Some(BinaryOp::And),
-            Token::OrOr => Some(BinaryOp::Or),
-            Token::Star => Some(BinaryOp::Mul),
-            Token::Slash => Some(BinaryOp::Div),
-            Token::Percent => Some(BinaryOp::Mod),
-            Token::Plus => Some(BinaryOp::Add),
-            Token::Minus => Some(BinaryOp::Sub),
-            Token::Gt => Some(BinaryOp::Gt),
-            Token::Lt => Some(BinaryOp::Lt),
-            Token::Eq => Some(BinaryOp::Assign),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,14 +323,6 @@ impl UnaryOp {
     pub fn prefix_binding_power(&self) -> u8 {
         match self {
             UnaryOp::Neg | UnaryOp::Not => 7, // Higher than all binary operators
-        }
-    }
-
-    pub fn convert_from_token(token: &Token) -> Option<Self> {
-        match token {
-            Token::Minus => Some(UnaryOp::Neg),
-            Token::Bang => Some(UnaryOp::Not),
-            _ => None,
         }
     }
 }
@@ -448,32 +449,48 @@ enum Instruction {
 
 // Lookup table for single-character tokens
 
-struct Parser<'input> {
-    tokens: Peekable<&'input mut Lexer<'input>>,
+struct Parser<'a> {
+    token_buffer: &'a TokenBuffer<'a>,
+    tokens: &'a [Token],
     instructions: Vec<Instruction>,
+    pos: usize,
 }
 
-impl<'input> Parser<'input> {
-    pub fn new(input: &'input mut Lexer<'input>) -> Self {
+impl<'a> Parser<'a> {
+    pub fn new(buffer: &'a TokenBuffer, input: &'a [Token]) -> Self {
         // Pre-allocate instructions vec based on rough estimate of input length
         Parser {
-            tokens: input.peekable(),
+            token_buffer: buffer,
+            tokens: input,
             instructions: Vec::new(),
+            pos: 0,
         }
     }
 
-    pub fn parse(input: &'input mut Lexer<'input>) -> Result<Vec<Instruction>, ParserError> {
-        let mut parser = Parser::new(input);
+    pub fn parse(
+        buffer: &'a TokenBuffer,
+        input: &'a [Token],
+    ) -> Result<Vec<Instruction>, ParserError> {
+        let mut parser = Parser::new(buffer, input);
         parser.expr_bp(0)?;
 
         // Return the parsed instructions, ignoring any remaining tokens
         Ok(parser.instructions)
     }
 
+    fn next(&mut self) -> Option<Token> {
+        let tok = self.tokens.get(self.pos).cloned();
+        self.pos += 1;
+        tok
+    }
+
+    fn peek(&mut self) -> Option<Token> {
+        self.tokens.get(self.pos).cloned()
+    }
+
     fn expr_bp(&mut self, min_bp: u8) -> Result<(), ParserError> {
-        let next_token = match self.tokens.next() {
-            Some(Ok(token)) => token,
-            Some(Err(e)) => return Err(e),
+        let next_token = match self.next() {
+            Some(token) => token,
             None => {
                 return Err(ParserError::UnexpectedToken(
                     "unexpected end of input".to_string(),
@@ -482,12 +499,15 @@ impl<'input> Parser<'input> {
         };
 
         // Emit instruction for the left-hand side (primary expression)
-        match next_token {
-            Token::Number(val) => {
-                self.instructions.push(Instruction::Push(val));
+        match self.token_buffer.token_kind(next_token) {
+            TokenKind::Number => {
+                let ident = self.token_buffer.token_value(next_token);
+                // TODO: Always an int, can handle faster
+                self.instructions.push(Instruction::Push(parse_int(ident)));
             }
-            Token::Identifier(ident) => {
+            TokenKind::Identifier => {
                 // Must be a single lower-case character
+                let ident = self.token_buffer.token_value(next_token);
                 if ident.len() != 1 {
                     return Err(ParserError::UnexpectedToken(ident.to_string()));
                 }
@@ -499,12 +519,17 @@ impl<'input> Parser<'input> {
 
                 self.instructions.push(Instruction::LoadReg(c));
             }
-            Token::LeftParen => {
+            TokenKind::LeftParen => {
                 self.expr_bp(0)?;
-                match self.tokens.next() {
-                    Some(Ok(Token::RightParen)) => {}
-                    Some(Ok(token)) => return Err(ParserError::UnexpectedToken(token.to_string())),
-                    Some(Err(e)) => return Err(e),
+                match self.next() {
+                    Some(token) => match self.token_buffer.token_kind(token) {
+                        TokenKind::RightParen => {}
+                        _ => {
+                            return Err(ParserError::UnexpectedToken(
+                                self.token_buffer.token_value(token).to_string(),
+                            ));
+                        }
+                    },
                     None => {
                         return Err(ParserError::UnexpectedToken(
                             "expected closing paren".to_string(),
@@ -512,34 +537,45 @@ impl<'input> Parser<'input> {
                     }
                 }
             }
-            tok @ Token::Bang | tok @ Token::Minus => {
-                let op = UnaryOp::convert_from_token(&tok).expect("Unexpected token");
-                let r_bp = op.prefix_binding_power();
+            TokenKind::Bang => {
+                let r_bp = UnaryOp::Not.prefix_binding_power();
                 self.expr_bp(r_bp)?;
-                self.instructions.push(Instruction::UnaryOp(op));
+                self.instructions.push(Instruction::UnaryOp(UnaryOp::Not));
             }
-            token => return Err(ParserError::UnexpectedToken(token.to_string())),
+            TokenKind::Minus => {
+                let r_bp = UnaryOp::Neg.prefix_binding_power();
+                self.expr_bp(r_bp)?;
+                self.instructions.push(Instruction::UnaryOp(UnaryOp::Neg));
+            }
+            _ => {
+                return Err(ParserError::UnexpectedToken(
+                    self.token_buffer.token_value(next_token).to_string(),
+                ));
+            }
         }
 
-        loop {
-            let op = match self.tokens.peek() {
-                Some(Ok(Token::EqEq)) => BinaryOp::Eq,
-                Some(Ok(Token::BangEq)) => BinaryOp::Ne,
-                Some(Ok(Token::Gte)) => BinaryOp::Gte,
-                Some(Ok(Token::Gt)) => BinaryOp::Gt,
-                Some(Ok(Token::Lt)) => BinaryOp::Lt,
-                Some(Ok(Token::Lte)) => BinaryOp::Lte,
-                Some(Ok(Token::AndAnd)) => BinaryOp::And,
-                Some(Ok(Token::OrOr)) => BinaryOp::Or,
-                Some(Ok(Token::Star)) => BinaryOp::Mul,
-                Some(Ok(Token::Slash)) => BinaryOp::Div,
-                Some(Ok(Token::Percent)) => BinaryOp::Mod,
-                Some(Ok(Token::Plus)) => BinaryOp::Add,
-                Some(Ok(Token::Minus)) => BinaryOp::Sub,
-                Some(Ok(Token::Eq)) => BinaryOp::Assign,
-                Some(Ok(Token::RightParen)) | None => break, // End of input or closing paren
-                Some(Ok(token)) => return Err(ParserError::UnexpectedToken(token.to_string())),
-                Some(Err(e)) => return Err(e.clone()),
+        while let Some(token) = self.peek() {
+            let op = match self.token_buffer.token_kind(token) {
+                TokenKind::EqEq => BinaryOp::Eq,
+                TokenKind::BangEq => BinaryOp::Ne,
+                TokenKind::Gte => BinaryOp::Gte,
+                TokenKind::Gt => BinaryOp::Gt,
+                TokenKind::Lt => BinaryOp::Lt,
+                TokenKind::Lte => BinaryOp::Lte,
+                TokenKind::AndAnd => BinaryOp::And,
+                TokenKind::OrOr => BinaryOp::Or,
+                TokenKind::Star => BinaryOp::Mul,
+                TokenKind::Slash => BinaryOp::Div,
+                TokenKind::Percent => BinaryOp::Mod,
+                TokenKind::Plus => BinaryOp::Add,
+                TokenKind::Minus => BinaryOp::Sub,
+                TokenKind::Eq => BinaryOp::Assign,
+                TokenKind::RightParen => break, // Closing paren
+                _ => {
+                    return Err(ParserError::UnexpectedToken(
+                        self.token_buffer.token_value(token).to_string(),
+                    ));
+                }
             };
 
             let (l_bp, r_bp) = op.infix_binding_power();
@@ -548,7 +584,7 @@ impl<'input> Parser<'input> {
             }
 
             // Consume the operator token
-            self.tokens.next();
+            self.next();
 
             // Handle assignment specially
             if op == BinaryOp::Assign {
@@ -579,16 +615,18 @@ impl<'input> Parser<'input> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use logos::Logos;
+    use crate::assembler::lexer::Lexer;
 
     fn parse_test_instructions(input: &str) -> Vec<Instruction> {
-        let mut lexer = Token::lexer(input);
-        Parser::parse(&mut lexer).unwrap()
+        let token_buffer = Lexer::lex(input).unwrap();
+        let tokens = token_buffer.tokens();
+        Parser::parse(&token_buffer, tokens).unwrap()
     }
 
     fn eval_helper(input: &str) -> Result<i64, ArithmeticError> {
-        let mut lexer = Token::lexer(input);
-        ArithmeticEvaluator::evaluate(&mut lexer)
+        let token_buffer = Lexer::lex(input).map_err(ArithmeticError::Parser)?;
+        let tokens = token_buffer.tokens();
+        ArithmeticEvaluator::evaluate(&token_buffer, tokens)
     }
 
     #[test]

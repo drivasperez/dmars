@@ -1,12 +1,11 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use dmars::ArithmeticEvaluator;
-use dmars::assembler::lexer::Token;
-use logos::Logos;
+use dmars::assembler::lexer::Lexer;
 use std::hint::black_box;
 
 fn eval_expression(input: &str) -> Result<i64, dmars::ArithmeticError> {
-    let mut lexer = Token::lexer(input);
-    ArithmeticEvaluator::evaluate(&mut lexer)
+    let buf = Lexer::lex(input).unwrap();
+    ArithmeticEvaluator::evaluate(&buf, buf.tokens())
 }
 
 fn essential_benchmarks(c: &mut Criterion) {
