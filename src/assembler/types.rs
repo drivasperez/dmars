@@ -1,20 +1,20 @@
 use thiserror::Error;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Hash, Copy, PartialEq, Eq)]
 pub enum Opcode {
-    Dat,
-    Mov,
     Add,
-    Sub,
     Cmp,
+    Dat,
+    Div,
+    Djn,
     Jmp,
     Jmz,
     Jmn,
-    Djn,
-    Spl,
-    Mul,
-    Div,
     Mod,
+    Mov,
+    Mul,
+    Sub,
+    Spl,
     Seq,
     Sne,
     Nop,
@@ -126,6 +126,8 @@ pub enum ParserError {
     UnexpectedToken(String),
     #[error("Invalid token: '{0}'")]
     InvalidToken(String),
+    #[error("Invalid byte: '{0}'")]
+    InvalidByte(u8),
     #[default]
     #[error("Other error")]
     Other,

@@ -13,7 +13,6 @@ impl ParserError {
 pub enum Token<'s> {
     #[token("DAT", |_| Opcode::Dat, ignore(ascii_case))]
     #[token("MOV", |_| Opcode::Mov, ignore(ascii_case))]
-    #[token("ADD", |_| Opcode::Add, ignore(ascii_case))]
     #[token("SUB", |_| Opcode::Sub, ignore(ascii_case))]
     #[token("CMP", |_| Opcode::Cmp, ignore(ascii_case))]
     #[token("JMP", |_| Opcode::Jmp, ignore(ascii_case))]
