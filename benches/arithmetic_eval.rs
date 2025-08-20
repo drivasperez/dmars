@@ -1,10 +1,10 @@
 use criterion::{Criterion, criterion_group, criterion_main};
-use d_mars::ArithmeticEvaluator;
-use d_mars::assembler::lexer::Token;
+use dmars::ArithmeticEvaluator;
+use dmars::assembler::lexer::Token;
 use logos::Logos;
 use std::hint::black_box;
 
-fn eval_expression(input: &str) -> Result<i64, d_mars::ArithmeticError> {
+fn eval_expression(input: &str) -> Result<i64, dmars::ArithmeticError> {
     let mut lexer = Token::lexer(input);
     ArithmeticEvaluator::evaluate(&mut lexer)
 }

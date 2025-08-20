@@ -25,8 +25,8 @@
 //!
 //! ## Examples
 //! ```
-//! use d_mars::ArithmeticEvaluator;
-//! use d_mars::assembler::lexer::Token;
+//! use dmars::ArithmeticEvaluator;
+//! use dmars::assembler::lexer::Token;
 //! use logos::Logos;
 //!
 //! // Basic arithmetic
@@ -71,8 +71,8 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 ///
 /// Basic arithmetic operations:
 /// ```
-/// use d_mars::ArithmeticEvaluator;
-/// use d_mars::assembler::lexer::Token;
+/// use dmars::ArithmeticEvaluator;
+/// use dmars::assembler::lexer::Token;
 /// use logos::Logos;
 ///
 /// let mut lexer = Token::lexer("2 + 3");
@@ -85,8 +85,8 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 ///
 /// Expressions with parentheses:
 /// ```
-/// # use d_mars::ArithmeticEvaluator;
-/// # use d_mars::assembler::lexer::Token;
+/// # use dmars::ArithmeticEvaluator;
+/// # use dmars::assembler::lexer::Token;
 /// # use logos::Logos;
 /// let mut lexer = Token::lexer("(2 + 3) * 4");
 /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 20);
@@ -96,8 +96,8 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 ///
 /// Comparison and logical operations:
 /// ```
-/// # use d_mars::ArithmeticEvaluator;
-/// # use d_mars::assembler::lexer::Token;
+/// # use dmars::ArithmeticEvaluator;
+/// # use dmars::assembler::lexer::Token;
 /// # use logos::Logos;
 /// let mut lexer = Token::lexer("5 > 3");
 /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 1);
@@ -111,8 +111,8 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 ///
 /// Register variables and assignment:
 /// ```
-/// # use d_mars::ArithmeticEvaluator;
-/// # use d_mars::assembler::lexer::Token;
+/// # use dmars::ArithmeticEvaluator;
+/// # use dmars::assembler::lexer::Token;
 /// # use logos::Logos;
 /// let mut lexer = Token::lexer("a = 5");
 /// assert_eq!(ArithmeticEvaluator::evaluate(&mut lexer).unwrap(), 5);
@@ -127,8 +127,8 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 /// Returns `ArithmeticError` for various error conditions:
 ///
 /// ```should_panic
-/// # use d_mars::ArithmeticEvaluator;
-/// # use d_mars::assembler::lexer::Token;
+/// # use dmars::ArithmeticEvaluator;
+/// # use dmars::assembler::lexer::Token;
 /// # use logos::Logos;
 /// // Division by zero
 /// let mut lexer = Token::lexer("5 / 0");
@@ -136,8 +136,8 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 /// ```
 ///
 /// ```should_panic
-/// # use d_mars::ArithmeticEvaluator;
-/// # use d_mars::assembler::lexer::Token;
+/// # use dmars::ArithmeticEvaluator;
+/// # use dmars::assembler::lexer::Token;
 /// # use logos::Logos;
 /// // Unbound register
 /// let mut lexer = Token::lexer("a + 1");
@@ -145,8 +145,8 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 /// ```
 ///
 /// ```should_panic
-/// # use d_mars::ArithmeticEvaluator;
-/// # use d_mars::assembler::lexer::Token;
+/// # use dmars::ArithmeticEvaluator;
+/// # use dmars::assembler::lexer::Token;
 /// # use logos::Logos;
 /// // Invalid syntax
 /// let mut lexer = Token::lexer("2 +");
@@ -172,8 +172,8 @@ impl ArithmeticEvaluator {
     /// # Examples
     ///
     /// ```
-    /// use d_mars::ArithmeticEvaluator;
-    /// use d_mars::assembler::lexer::Token;
+    /// use dmars::ArithmeticEvaluator;
+    /// use dmars::assembler::lexer::Token;
     /// use logos::Logos;
     ///
     /// // Simple arithmetic
