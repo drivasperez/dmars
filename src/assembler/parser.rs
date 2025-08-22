@@ -472,4 +472,61 @@ mod tests {
         test_parse_fails("xyz 0, 1"); // Invalid opcode
         test_parse_fails("mov"); // Missing operand
     }
+
+    #[test]
+    fn test_warrior_files_snapshot() {
+        use std::fs;
+        
+        // Get all .red files from the warriors directory
+        let warriors_dir = std::env::current_dir().unwrap().join("warriors");
+        let mut warrior_files: Vec<_> = fs::read_dir(&warriors_dir)
+            .expect("Warriors directory should exist")
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let path = entry.path();
+                if path.extension()? == "red" {
+                    Some(path)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        
+        // Sort for consistent ordering
+        warrior_files.sort();
+        
+        for warrior_file in warrior_files {
+            let filename = warrior_file.file_name().unwrap().to_string_lossy();
+            let content = fs::read_to_string(&warrior_file)
+                .expect("Should be able to read warrior file");
+            
+            println!("Testing warrior: {}", filename);
+            
+            // Try to parse the warrior file
+            let snapshot_name = format!("warrior_{}", filename.replace('.', "_"));
+            
+            match Lexer::lex(&content) {
+                Ok(tokens_buf) => {
+                    let tokens = tokens_buf.tokens();
+                    let result = Parser::parse(&tokens_buf, tokens);
+                    
+                    match result {
+                        Ok(ast) => {
+                            insta::assert_debug_snapshot!(snapshot_name, ast);
+                        }
+                        Err(err) => {
+                            // For files that fail to parse, snapshot the error
+                            let error_snapshot_name = format!("{}_parse_error", snapshot_name);
+                            insta::assert_debug_snapshot!(error_snapshot_name, err);
+                        }
+                    }
+                }
+                Err(lex_err) => {
+                    // For files that fail to lex, snapshot the lexing error
+                    let error_snapshot_name = format!("{}_lex_error", snapshot_name);
+                    insta::assert_debug_snapshot!(error_snapshot_name, lex_err);
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,8 @@
+---
+source: src/assembler/parser.rs
+assertion_line: 527
+expression: lex_err
+---
+InvalidToken(
+    "&",
+)
