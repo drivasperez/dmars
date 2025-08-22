@@ -126,7 +126,7 @@ const AMP: ByteHandler = |lex| {
     if lex.peek_next() == Some(b'&') {
         Ok(lex.add_token(TokenKind::AndAnd, lex.start as u32, 2))
     } else {
-        Err(ParserError::InvalidToken("&".to_string())) // Single & not valid
+        Ok(lex.add_token(TokenKind::Ampersand, lex.start as u32, 1))
     }
 };
 const ZER: ByteHandler = |lex| lex.add_number();
@@ -156,8 +156,20 @@ keyword_handler!(
 );
 keyword_handler!(L_E, ("END", TokenKind::End), ("EQU", TokenKind::Equ));
 keyword_handler!(U_E, ("END", TokenKind::End), ("EQU", TokenKind::Equ));
-keyword_handler!(L_F, ("FOR", TokenKind::For));
-keyword_handler!(U_F, ("FOR", TokenKind::For));
+const L_F: ByteHandler = |lex| {
+    if lex.check_word_at_position("for") {
+        lex.add_for_block()
+    } else {
+        lex.add_identifier()
+    }
+};
+const U_F: ByteHandler = |lex| {
+    if lex.check_word_at_position("FOR") {
+        lex.add_for_block()
+    } else {
+        lex.add_identifier()
+    }
+};
 const L_G: ByteHandler = IDN;
 const U_G: ByteHandler = IDN;
 const L_H: ByteHandler = IDN;

@@ -29,9 +29,8 @@ pub enum AstNode<'s> {
         value: Expression<'s>,
     },
     For {
-        symbol: Option<String>,
-        count: Expression<'s>,
-        body: Vec<Token>, // Macros are text substitutions, not necessarily valid AST
+        labels: Vec<&'s str>,
+        body: &'s str, // Raw string content between FOR/ROF, count extracted during macro expansion
     },
     Org(Expression<'s>),
     End(Option<Expression<'s>>),
@@ -89,6 +88,8 @@ impl<'s> Parser<'s> {
                 TokenKind::Equ => parser.parse_equ(buf),
                 TokenKind::Org => parser.parse_org(buf),
                 TokenKind::End => parser.parse_end(buf),
+                TokenKind::Assert => parser.parse_assert(buf),
+                TokenKind::For => parser.parse_for(buf),
                 _ => return Err(ParserError::UnexpectedToken(token.value(buf).to_string())),
             }?;
 
@@ -213,7 +214,8 @@ impl<'s> Parser<'s> {
             Some(token) if token.kind(buf) == TokenKind::Equ => {
                 // Labels followed by EQU
                 self.expect_token(buf, &[TokenKind::Equ])?; // consume EQU token
-                let value = self.parse_expression(buf, &[TokenKind::Newline])?;
+                let value =
+                    self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
 
                 // For now, just use the first label as the EQU name
                 if let Some(name) = labels.first() {
@@ -223,6 +225,10 @@ impl<'s> Parser<'s> {
                         "EQU without label".to_string(),
                     ))
                 }
+            }
+            Some(token) if token.kind(buf) == TokenKind::For => {
+                // Labels followed by FOR
+                self.parse_for_with_labels(buf, labels)
             }
             _ => {
                 // Standalone labels - for now just take the last one as a Label node
@@ -238,7 +244,7 @@ impl<'s> Parser<'s> {
     fn parse_equ(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
         // EQU without labels (shouldn't happen in valid redcode, but handle it)
         self.expect_token(buf, &[TokenKind::Equ])?;
-        let value = self.parse_expression(buf, &[TokenKind::Newline])?;
+        let value = self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
 
         // This creates an anonymous EQU - probably an error in practice
         Ok(Some(AstNode::Equ { name: "", value }))
@@ -246,7 +252,7 @@ impl<'s> Parser<'s> {
 
     fn parse_org(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
         self.expect_token(buf, &[TokenKind::Org])?;
-        let addr = self.parse_expression(buf, &[TokenKind::Newline])?;
+        let addr = self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
         Ok(Some(AstNode::Org(addr)))
     }
 
@@ -256,12 +262,78 @@ impl<'s> Parser<'s> {
         // END can optionally have an expression for start address
         let start_addr =
             if self.peek().is_some() && self.peek().unwrap().kind(buf) != TokenKind::Newline {
-                Some(self.parse_expression(buf, &[TokenKind::Newline])?)
+                Some(self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?)
             } else {
                 None
             };
 
         Ok(Some(AstNode::End(start_addr)))
+    }
+
+    fn parse_assert(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+        self.expect_token(buf, &[TokenKind::Assert])?;
+        let expr = self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
+        Ok(Some(AstNode::Assert(expr)))
+    }
+
+    fn parse_for(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+        // FOR without labels
+        self.parse_for_with_labels(buf, Vec::new())
+    }
+
+    fn parse_for_with_labels(
+        &mut self,
+        buf: &'s TokenBuf,
+        labels: Vec<&'s str>,
+    ) -> ParseResult<Option<AstNode<'s>>> {
+        let for_token = self.expect_token(buf, &[TokenKind::For])?;
+
+        // The FOR token now contains the entire FOR/ROF block from the lexer
+        // Extract just the body content (between FOR line and ROF line)
+        let body = self.extract_for_body_content(for_token, buf)?;
+
+        Ok(Some(AstNode::For { labels, body }))
+    }
+
+    fn extract_for_body_content(
+        &self,
+        for_token: Token,
+        buf: &'s TokenBuf,
+    ) -> ParseResult<&'s str> {
+        let full_content = for_token.value(buf);
+
+        // Find the first newline (end of the FOR line)
+        let body_start = if let Some(first_newline) = full_content.find('\n') {
+            first_newline + 1 // Start after the newline
+        } else {
+            // No newline found, so no body content
+            return Ok("");
+        };
+
+        // Find the last occurrence of "ROF" (could be "rof" too)
+        let body_end = if let Some(rof_pos) = full_content
+            .rfind("ROF")
+            .or_else(|| full_content.rfind("rof"))
+        {
+            // Find the start of the line containing ROF
+            let rof_line_start = full_content[..rof_pos]
+                .rfind('\n')
+                .map(|pos| pos + 1)
+                .unwrap_or(0);
+            rof_line_start
+        } else {
+            // No ROF found, include everything after the FOR line
+            full_content.len()
+        };
+
+        // Extract the body content
+        if body_start < body_end {
+            let body_content = &full_content[body_start..body_end];
+            // Remove trailing whitespace/newlines
+            Ok(body_content.trim_end())
+        } else {
+            Ok("")
+        }
     }
 
     fn parse_field(
@@ -474,9 +546,85 @@ mod tests {
     }
 
     #[test]
+    fn test_stringization_tokenization() {
+        // Test that & is now properly tokenized
+        let tokens_buf = Lexer::lex("imp&N").unwrap();
+        let tokens = tokens_buf.tokens();
+
+        assert_eq!(tokens.len(), 3);
+        assert_eq!(tokens[0].kind(&tokens_buf), TokenKind::Identifier);
+        assert_eq!(tokens[0].value(&tokens_buf), "imp");
+        assert_eq!(tokens[1].kind(&tokens_buf), TokenKind::Ampersand);
+        assert_eq!(tokens[1].value(&tokens_buf), "&");
+        assert_eq!(tokens[2].kind(&tokens_buf), TokenKind::Identifier);
+        assert_eq!(tokens[2].value(&tokens_buf), "N");
+    }
+
+    #[test]
+    fn test_stringization_in_expressions() {
+        // Test that & works in expressions within instructions
+        test_parse_succeeds("mov imp&N, 0");
+        test_parse_succeeds("jmp start&counter");
+
+        // Test multiple stringizations
+        test_parse_succeeds("mov imp&N&suffix, target&N");
+    }
+
+    #[test]
+    fn test_assert_tokenization() {
+        // Test how assert statements are tokenized
+        let tokens_buf = Lexer::lex(";assert   CORESIZE == 8000").unwrap();
+        let tokens = tokens_buf.tokens();
+
+        println!(
+            "Tokens: {:?}",
+            tokens
+                .iter()
+                .map(|t| (t.kind(&tokens_buf), t.value(&tokens_buf)))
+                .collect::<Vec<_>>()
+        );
+
+        // Should have Assert token
+        assert_eq!(tokens[0].kind(&tokens_buf), TokenKind::Assert);
+        assert_eq!(tokens[0].value(&tokens_buf), ";assert");
+    }
+
+    #[test]
+    fn test_assert_parsing() {
+        // Test that assert statements parse correctly
+        test_parse_succeeds(";assert 1");
+        test_parse_succeeds(";assert CORESIZE == 8000");
+        test_parse_succeeds(";assert 2 + 2 == 4");
+    }
+
+    #[test]
+    fn test_for_rof_parsing() {
+        // Test unlabeled FOR
+        test_parse_succeeds("for 5\ndat 0,0\nrof");
+
+        // Test single label
+        test_parse_succeeds("cnt for 65\ndat 0,0\nrof");
+
+        // Test multiple labels on same line
+        test_parse_succeeds("label1 label2 for 3\nmov 0,1\nrof");
+
+        // Test multiple labels on different lines
+        test_parse_succeeds("label1\nlabel2\nfor 2\nnop\nrof");
+    }
+
+    #[test]
+    fn test_for_rof_error_cases() {
+        // Test missing ROF
+        test_parse_fails("for 5\ndat 0,0");
+
+        // Test empty FOR body
+        test_parse_succeeds("for 1\nrof");
+    }
+
+    #[test]
     fn test_warrior_files_snapshot() {
         use std::fs;
-        
+
         // Get all .red files from the warriors directory
         let warriors_dir = std::env::current_dir().unwrap().join("warriors");
         let mut warrior_files: Vec<_> = fs::read_dir(&warriors_dir)
@@ -491,25 +639,25 @@ mod tests {
                 }
             })
             .collect();
-        
+
         // Sort for consistent ordering
         warrior_files.sort();
-        
+
         for warrior_file in warrior_files {
             let filename = warrior_file.file_name().unwrap().to_string_lossy();
-            let content = fs::read_to_string(&warrior_file)
-                .expect("Should be able to read warrior file");
-            
+            let content =
+                fs::read_to_string(&warrior_file).expect("Should be able to read warrior file");
+
             println!("Testing warrior: {}", filename);
-            
+
             // Try to parse the warrior file
             let snapshot_name = format!("warrior_{}", filename.replace('.', "_"));
-            
+
             match Lexer::lex(&content) {
                 Ok(tokens_buf) => {
                     let tokens = tokens_buf.tokens();
                     let result = Parser::parse(&tokens_buf, tokens);
-                    
+
                     match result {
                         Ok(ast) => {
                             insta::assert_debug_snapshot!(snapshot_name, ast);

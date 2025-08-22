@@ -1,0 +1,7 @@
+---
+source: src/assembler/parser.rs
+expression: err
+---
+UnexpectedToken(
+    "-",
+)

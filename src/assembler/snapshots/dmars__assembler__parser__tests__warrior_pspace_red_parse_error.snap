@@ -1,8 +1,7 @@
 ---
 source: src/assembler/parser.rs
-assertion_line: 520
 expression: err
 ---
 UnexpectedToken(
-    "name Validate 1.1R",
+    "user-defined",
 )

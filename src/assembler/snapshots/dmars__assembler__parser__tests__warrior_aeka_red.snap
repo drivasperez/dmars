@@ -1,0 +1,1342 @@
+---
+source: src/assembler/parser.rs
+expression: ast
+---
+[
+    Name(
+        "Aeka",
+    ),
+    Author(
+        "T.Hsu",
+    ),
+    Assert(
+        Expression {
+            tokens: [
+                Token {
+                    idx: 11,
+                },
+                Token {
+                    idx: 12,
+                },
+                Token {
+                    idx: 13,
+                },
+                Token {
+                    idx: 14,
+                },
+                Token {
+                    idx: 15,
+                },
+                Token {
+                    idx: 16,
+                },
+                Token {
+                    idx: 17,
+                },
+            ],
+        },
+    ),
+    Equ {
+        name: "imp_sz01",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 66,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_sz02",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 70,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_sz03",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 74,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_prc01",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 78,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_prc02",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 82,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_prc03",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 86,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_off01",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 90,
+                },
+                Token {
+                    idx: 91,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_off02",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 95,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_off03",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 99,
+                },
+                Token {
+                    idx: 100,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_first",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 104,
+                },
+                Token {
+                    idx: 105,
+                },
+                Token {
+                    idx: 106,
+                },
+                Token {
+                    idx: 107,
+                },
+                Token {
+                    idx: 108,
+                },
+                Token {
+                    idx: 109,
+                },
+                Token {
+                    idx: 110,
+                },
+                Token {
+                    idx: 111,
+                },
+                Token {
+                    idx: 112,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "stone_inc",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 116,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "stone_offst",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 120,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "dec_offst",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 124,
+                },
+                Token {
+                    idx: 125,
+                },
+                Token {
+                    idx: 126,
+                },
+                Token {
+                    idx: 127,
+                },
+                Token {
+                    idx: 128,
+                },
+                Token {
+                    idx: 129,
+                },
+                Token {
+                    idx: 130,
+                },
+            ],
+        },
+    },
+    Org(
+        Expression {
+            tokens: [
+                Token {
+                    idx: 134,
+                },
+            ],
+        },
+    ),
+    Instruction {
+        labels: [
+            "start",
+        ],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 144,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 146,
+                        },
+                        Token {
+                            idx: 147,
+                        },
+                        Token {
+                            idx: 148,
+                        },
+                        Token {
+                            idx: 149,
+                        },
+                        Token {
+                            idx: 150,
+                        },
+                        Token {
+                            idx: 151,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 155,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 157,
+                        },
+                        Token {
+                            idx: 158,
+                        },
+                        Token {
+                            idx: 159,
+                        },
+                        Token {
+                            idx: 160,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                PreDecrIndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 165,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    IndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 168,
+                        },
+                        Token {
+                            idx: 169,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                PreDecrIndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 174,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 177,
+                        },
+                        Token {
+                            idx: 178,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                PreDecrIndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 183,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 186,
+                        },
+                        Token {
+                            idx: 187,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                PreDecrIndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 192,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 195,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Spl,
+        modifier: None,
+        a_field: Field {
+            mode: Some(
+                IndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 199,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 202,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                PreDecrIndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 207,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 210,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "imp_split",
+        ],
+        opcode: Spl,
+        modifier: None,
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 219,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 222,
+                        },
+                        Token {
+                            idx: 223,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Spl,
+        modifier: None,
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 226,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 229,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 233,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 236,
+                        },
+                        Token {
+                            idx: 237,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "stone_dst",
+        ],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 242,
+                    },
+                    Token {
+                        idx: 243,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    Immediate,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 246,
+                        },
+                        Token {
+                            idx: 247,
+                        },
+                        Token {
+                            idx: 248,
+                        },
+                        Token {
+                            idx: 249,
+                        },
+                        Token {
+                            idx: 250,
+                        },
+                        Token {
+                            idx: 251,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "stone_dst2",
+        ],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 256,
+                    },
+                    Token {
+                        idx: 257,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    Immediate,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 260,
+                        },
+                        Token {
+                            idx: 261,
+                        },
+                        Token {
+                            idx: 262,
+                        },
+                        Token {
+                            idx: 263,
+                        },
+                        Token {
+                            idx: 264,
+                        },
+                        Token {
+                            idx: 265,
+                        },
+                        Token {
+                            idx: 266,
+                        },
+                        Token {
+                            idx: 267,
+                        },
+                        Token {
+                            idx: 268,
+                        },
+                        Token {
+                            idx: 269,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Spl,
+        modifier: None,
+        a_field: Field {
+            mode: Some(
+                PreDecrIndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 273,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    Immediate,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 276,
+                        },
+                        Token {
+                            idx: 277,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "stone_src",
+        ],
+        opcode: Djn,
+        modifier: Some(
+            A,
+        ),
+        a_field: Field {
+            mode: Some(
+                IndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 283,
+                    },
+                    Token {
+                        idx: 284,
+                    },
+                    Token {
+                        idx: 285,
+                    },
+                    Token {
+                        idx: 286,
+                    },
+                    Token {
+                        idx: 287,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    Immediate,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 290,
+                        },
+                        Token {
+                            idx: 291,
+                        },
+                        Token {
+                            idx: 292,
+                        },
+                        Token {
+                            idx: 293,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "stone",
+        ],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                PreDecrIndirectB,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 304,
+                    },
+                    Token {
+                        idx: 305,
+                    },
+                    Token {
+                        idx: 306,
+                    },
+                    Token {
+                        idx: 307,
+                    },
+                    Token {
+                        idx: 308,
+                    },
+                    Token {
+                        idx: 309,
+                    },
+                    Token {
+                        idx: 310,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 312,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "stone_spl",
+        ],
+        opcode: Spl,
+        modifier: None,
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 316,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 319,
+                        },
+                        Token {
+                            idx: 320,
+                        },
+                        Token {
+                            idx: 321,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Add,
+        modifier: Some(
+            F,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 325,
+                    },
+                    Token {
+                        idx: 326,
+                    },
+                    Token {
+                        idx: 327,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 329,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [],
+        opcode: Djn,
+        modifier: Some(
+            F,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 333,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 336,
+                        },
+                        Token {
+                            idx: 337,
+                        },
+                        Token {
+                            idx: 338,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "stone_end",
+        ],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: None,
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 343,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 346,
+                        },
+                        Token {
+                            idx: 347,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    For {
+        labels: [
+            "cnt",
+        ],
+        count: Expression {
+            tokens: [
+                Token {
+                    idx: 356,
+                },
+            ],
+        },
+        body: [
+            Token {
+                idx: 358,
+            },
+            Token {
+                idx: 359,
+            },
+            Token {
+                idx: 360,
+            },
+            Token {
+                idx: 361,
+            },
+            Token {
+                idx: 362,
+            },
+        ],
+    },
+    Instruction {
+        labels: [
+            "imp_2",
+        ],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                Immediate,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 374,
+                    },
+                    Token {
+                        idx: 375,
+                    },
+                    Token {
+                        idx: 376,
+                    },
+                    Token {
+                        idx: 377,
+                    },
+                    Token {
+                        idx: 378,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 380,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Instruction {
+        labels: [
+            "imp_3",
+        ],
+        opcode: Mov,
+        modifier: Some(
+            I,
+        ),
+        a_field: Field {
+            mode: Some(
+                Immediate,
+            ),
+            expr: Expression {
+                tokens: [
+                    Token {
+                        idx: 386,
+                    },
+                    Token {
+                        idx: 387,
+                    },
+                    Token {
+                        idx: 388,
+                    },
+                    Token {
+                        idx: 389,
+                    },
+                    Token {
+                        idx: 390,
+                    },
+                ],
+            },
+        },
+        b_field: Some(
+            Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 392,
+                        },
+                    ],
+                },
+            },
+        ),
+    },
+    Equ {
+        name: "imp_A_fld",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 397,
+                },
+                Token {
+                    idx: 398,
+                },
+                Token {
+                    idx: 399,
+                },
+                Token {
+                    idx: 400,
+                },
+                Token {
+                    idx: 401,
+                },
+                Token {
+                    idx: 402,
+                },
+                Token {
+                    idx: 403,
+                },
+                Token {
+                    idx: 404,
+                },
+                Token {
+                    idx: 405,
+                },
+                Token {
+                    idx: 406,
+                },
+                Token {
+                    idx: 407,
+                },
+                Token {
+                    idx: 408,
+                },
+                Token {
+                    idx: 409,
+                },
+                Token {
+                    idx: 410,
+                },
+                Token {
+                    idx: 411,
+                },
+                Token {
+                    idx: 412,
+                },
+                Token {
+                    idx: 413,
+                },
+                Token {
+                    idx: 414,
+                },
+                Token {
+                    idx: 415,
+                },
+                Token {
+                    idx: 416,
+                },
+                Token {
+                    idx: 417,
+                },
+            ],
+        },
+    },
+    Equ {
+        name: "imp_B_fld",
+        value: Expression {
+            tokens: [
+                Token {
+                    idx: 421,
+                },
+                Token {
+                    idx: 422,
+                },
+                Token {
+                    idx: 423,
+                },
+                Token {
+                    idx: 424,
+                },
+                Token {
+                    idx: 425,
+                },
+                Token {
+                    idx: 426,
+                },
+                Token {
+                    idx: 427,
+                },
+                Token {
+                    idx: 428,
+                },
+                Token {
+                    idx: 429,
+                },
+                Token {
+                    idx: 430,
+                },
+                Token {
+                    idx: 431,
+                },
+                Token {
+                    idx: 432,
+                },
+                Token {
+                    idx: 433,
+                },
+                Token {
+                    idx: 434,
+                },
+                Token {
+                    idx: 435,
+                },
+                Token {
+                    idx: 436,
+                },
+                Token {
+                    idx: 437,
+                },
+                Token {
+                    idx: 438,
+                },
+                Token {
+                    idx: 439,
+                },
+                Token {
+                    idx: 440,
+                },
+                Token {
+                    idx: 441,
+                },
+            ],
+        },
+    },
+    For {
+        labels: [
+            "who",
+        ],
+        count: Expression {
+            tokens: [
+                Token {
+                    idx: 445,
+                },
+            ],
+        },
+        body: [
+            Token {
+                idx: 447,
+            },
+            Token {
+                idx: 448,
+            },
+            Token {
+                idx: 449,
+            },
+            Token {
+                idx: 450,
+            },
+            Token {
+                idx: 451,
+            },
+            Token {
+                idx: 452,
+            },
+            Token {
+                idx: 453,
+            },
+            Token {
+                idx: 454,
+            },
+            Token {
+                idx: 455,
+            },
+            Token {
+                idx: 456,
+            },
+            Token {
+                idx: 457,
+            },
+            Token {
+                idx: 458,
+            },
+            Token {
+                idx: 459,
+            },
+            Token {
+                idx: 460,
+            },
+            Token {
+                idx: 461,
+            },
+            Token {
+                idx: 462,
+            },
+            Token {
+                idx: 463,
+            },
+        ],
+    },
+    Label(
+        "imp_vector",
+    ),
+    End(
+        None,
+    ),
+]

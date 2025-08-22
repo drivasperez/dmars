@@ -1,8 +1,8 @@
 ---
 source: src/assembler/parser.rs
-assertion_line: 520
+assertion_line: 669
 expression: err
 ---
 UnexpectedToken(
-    "",
+    "basic sanity",
 )

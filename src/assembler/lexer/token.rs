@@ -21,6 +21,7 @@ pub enum TokenKind {
     LeftAngleEq,
     RightAngleEq,
     Bang,
+    Ampersand,
     AndAnd,
     OrOr,
     LeftParen,
