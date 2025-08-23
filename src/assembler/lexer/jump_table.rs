@@ -1,6 +1,6 @@
 use crate::assembler::{
+    error::ParserError,
     lexer::{Token, TokenKind},
-    types::ParserError,
 };
 
 use super::{LexResult, Lexer};

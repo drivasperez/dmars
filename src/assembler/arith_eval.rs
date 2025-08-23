@@ -68,8 +68,8 @@
 
 use std::fmt;
 
+use crate::assembler::error::{ArithmeticError, EvalError, ParserError};
 use crate::assembler::lexer::{Token, TokenKind};
-use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 
 /// A stateless arithmetic expression evaluator.
 ///

@@ -1,6 +1,7 @@
 use crate::assembler::{
+    error::ParserError,
     lexer::{Token, TokenKind},
-    types::{AddressMode, Modifier, Opcode, ParserError},
+    types::{AddressMode, Modifier, Opcode},
 };
 
 type ParseResult<T> = Result<T, ParserError>;

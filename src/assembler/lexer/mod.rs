@@ -1,24 +1,19 @@
-use crate::assembler::types::ParserError;
+use crate::assembler::error::ParserError;
 mod jump_table;
 mod token;
 
-pub use token::{LineInfo, Token, TokenKind};
+pub use token::{Token, TokenKind};
 
 pub struct Lexer<'s> {
     pub source: &'s str,
-    pub tokens: Vec<Token>,
     pub start: usize,
 }
 
 type LexResult<T> = Result<T, ParserError>;
 
 impl<'s> Lexer<'s> {
-    fn new(source: &'s str) -> Lexer<'s> {
-        Self {
-            source,
-            tokens: vec![],
-            start: 0,
-        }
+    pub fn new(source: &'s str) -> Lexer<'s> {
+        Self { source, start: 0 }
     }
 
     pub fn source(&self) -> &'s str {
@@ -55,7 +50,6 @@ impl<'s> Lexer<'s> {
             length,
         };
 
-        self.tokens.push(tok);
         tok
     }
 
@@ -262,7 +256,6 @@ impl<'s> Lexer<'s> {
             offset: start_offset,
             length: total_length,
         };
-        self.tokens.push(tok);
         Ok(tok)
     }
 
@@ -363,26 +356,41 @@ impl<'s> Lexer<'s> {
         self.start = 0;
     }
 
+    pub fn lex_once(&mut self) -> LexResult<Option<Token>> {
+        // Skip any whitespace
+        self.skip_whitespace();
+
+        // Check if we've reached end of input
+        if self.start >= self.input().len() {
+            return Ok(None);
+        }
+
+        // Use jump table to handle the current byte
+        let byte = self.input().as_bytes()[self.start];
+        let handler = jump_table::BYTE_HANDLERS[byte as usize];
+        let token = handler(self)?;
+
+        Ok(Some(token))
+    }
+
     fn lex_source(mut self) -> LexResult<Vec<Token>> {
+        let mut output = Vec::new();
         // Skip everything before ;redcode comment if it exists
         self.skip_to_redcode_comment();
 
-        while self.start < self.input().len() {
-            // Skip any whitespace
-            self.skip_whitespace();
-
-            // Check if we've reached end of input
-            if self.start >= self.input().len() {
-                break;
-            }
-
-            // Use jump table to handle the current byte
-            let byte = self.input().as_bytes()[self.start];
-            let handler = jump_table::BYTE_HANDLERS[byte as usize];
-            let _token = handler(&mut self)?;
+        while let Some(token) = self.lex_once()? {
+            output.push(token);
         }
 
-        Ok(self.tokens)
+        Ok(output)
+    }
+}
+
+impl Iterator for Lexer<'_> {
+    type Item = LexResult<Token>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.lex_once().transpose()
     }
 }
 
