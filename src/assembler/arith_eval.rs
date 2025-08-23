@@ -479,9 +479,7 @@ impl<'a> Parser<'a> {
         let next_token = match self.next() {
             Some(token) => token,
             None => {
-                return Err(ParserError::UnexpectedToken(
-                    "unexpected end of input".to_string(),
-                ));
+                return Err(ParserError::UnexpectedEof);
             }
         };
 
@@ -496,12 +494,12 @@ impl<'a> Parser<'a> {
                 // Must be a single lower-case character
                 let ident = self.token_buffer.token_value(next_token);
                 if ident.len() != 1 {
-                    return Err(ParserError::UnexpectedToken(ident.to_string()));
+                    return Err(ParserError::UnexpectedToken(next_token));
                 }
 
                 let c = ident.chars().next().unwrap();
                 if !c.is_ascii_lowercase() {
-                    return Err(ParserError::UnexpectedToken(ident.to_string()));
+                    return Err(ParserError::UnexpectedToken(next_token));
                 }
 
                 self.instructions.push(Instruction::LoadReg(c));
@@ -512,15 +510,11 @@ impl<'a> Parser<'a> {
                     Some(token) => match self.token_buffer.token_kind(token) {
                         TokenKind::RightParen => {}
                         _ => {
-                            return Err(ParserError::UnexpectedToken(
-                                self.token_buffer.token_value(token).to_string(),
-                            ));
+                            return Err(ParserError::UnexpectedToken(token));
                         }
                     },
                     None => {
-                        return Err(ParserError::UnexpectedToken(
-                            "expected closing paren".to_string(),
-                        ));
+                        return Err(ParserError::UnexpectedEof);
                     }
                 }
             }
@@ -535,9 +529,7 @@ impl<'a> Parser<'a> {
                 self.instructions.push(Instruction::UnaryOp(UnaryOp::Neg));
             }
             _ => {
-                return Err(ParserError::UnexpectedToken(
-                    self.token_buffer.token_value(next_token).to_string(),
-                ));
+                return Err(ParserError::UnexpectedToken(next_token));
             }
         }
 
@@ -559,9 +551,7 @@ impl<'a> Parser<'a> {
                 TokenKind::Eq => BinaryOp::Assign,
                 TokenKind::RightParen => break, // Closing paren
                 _ => {
-                    return Err(ParserError::UnexpectedToken(
-                        self.token_buffer.token_value(token).to_string(),
-                    ));
+                    return Err(ParserError::UnexpectedToken(token));
                 }
             };
 
@@ -585,9 +575,7 @@ impl<'a> Parser<'a> {
                     // Emit StoreReg which stores the value and leaves it on stack
                     self.instructions.push(Instruction::StoreReg(reg));
                 } else {
-                    return Err(ParserError::UnexpectedToken(
-                        "can only assign to registers".to_string(),
-                    ));
+                    return Err(ParserError::InvalidAssignmentTarget);
                 }
             } else {
                 self.expr_bp(r_bp)?;
@@ -956,7 +944,7 @@ mod test {
     #[test]
     fn test_lexer_error_incomplete_operator() {
         match eval_helper("5 & 3") {
-            Err(ArithmeticError::Parser(ParserError::InvalidToken(_))) => {}
+            Err(ArithmeticError::Parser(ParserError::UnexpectedToken(_))) => {}
             other => panic!(
                 "Expected Lexer error for incomplete operator, got {:?}",
                 other

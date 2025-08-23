@@ -1,0 +1,956 @@
+---
+source: src/assembler/parser.rs
+expression: result
+---
+Ok(
+    [
+        Name(
+            "Flash Paper3.7",
+        ),
+        Author(
+            "Matt Hastings",
+        ),
+        Assert(
+            Expression {
+                tokens: [
+                    Token {
+                        idx: 9,
+                    },
+                    Token {
+                        idx: 10,
+                    },
+                    Token {
+                        idx: 11,
+                    },
+                ],
+            },
+        ),
+        Equ {
+            name: "s01",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 16,
+                    },
+                    Token {
+                        idx: 17,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s02",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 21,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s03",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 25,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s04",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 29,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s05",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 33,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s06",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 37,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s07",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 41,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s08",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 45,
+                    },
+                    Token {
+                        idx: 46,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "s09",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 50,
+                    },
+                    Token {
+                        idx: 51,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m01",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 56,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m02",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 60,
+                    },
+                    Token {
+                        idx: 61,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m03",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 65,
+                    },
+                    Token {
+                        idx: 66,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m04",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 70,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m05",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 74,
+                    },
+                    Token {
+                        idx: 75,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m06",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 79,
+                    },
+                    Token {
+                        idx: 80,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m07",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 84,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m08",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 88,
+                    },
+                    Token {
+                        idx: 89,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "m09",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 93,
+                    },
+                    Token {
+                        idx: 94,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "mark",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 99,
+                    },
+                    Token {
+                        idx: 100,
+                    },
+                    Token {
+                        idx: 101,
+                    },
+                ],
+            },
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 105,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 108,
+                            },
+                            Token {
+                                idx: 109,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 112,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 115,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 118,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 121,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 124,
+                        },
+                        Token {
+                            idx: 125,
+                        },
+                        Token {
+                            idx: 126,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 129,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 132,
+                        },
+                        Token {
+                            idx: 133,
+                        },
+                        Token {
+                            idx: 134,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 137,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 140,
+                        },
+                        Token {
+                            idx: 141,
+                        },
+                        Token {
+                            idx: 142,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 145,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 148,
+                        },
+                        Token {
+                            idx: 149,
+                        },
+                        Token {
+                            idx: 150,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 153,
+                            },
+                            Token {
+                                idx: 154,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 157,
+                        },
+                        Token {
+                            idx: 158,
+                        },
+                        Token {
+                            idx: 159,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 162,
+                            },
+                            Token {
+                                idx: 163,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 166,
+                        },
+                        Token {
+                            idx: 167,
+                        },
+                        Token {
+                            idx: 168,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 171,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 174,
+                        },
+                        Token {
+                            idx: 175,
+                        },
+                        Token {
+                            idx: 176,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 179,
+                            },
+                            Token {
+                                idx: 180,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Label(
+            "mark0",
+        ),
+        For {
+            labels: [
+                "paper",
+            ],
+            body: "      mov #8, 8\n      mov <-1, <2\n      mov <-2, <1\n      spl @0, s&paper\n      mov <-1, <m&paper\n      jmz -5, -5\n      mov 0, -1\n       for paper < 9\n       dat #0, #1\n       dat #0, #1\n       rof",
+        },
+        Instruction {
+            labels: [
+                "stst",
+            ],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 191,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 194,
+                            },
+                            Token {
+                                idx: 195,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 198,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 201,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 204,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 207,
+                            },
+                            Token {
+                                idx: 208,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 211,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 214,
+                            },
+                            Token {
+                                idx: 215,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 218,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 221,
+                            },
+                            Token {
+                                idx: 222,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 225,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 228,
+                            },
+                            Token {
+                                idx: 229,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [
+                "st",
+            ],
+            opcode: Spl,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 233,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: None,
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 235,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Mov,
+            modifier: None,
+            a_field: Field {
+                mode: Some(
+                    PreDecrIndirectB,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 239,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: None,
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 241,
+                            },
+                            Token {
+                                idx: 242,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Add,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 245,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: None,
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 247,
+                            },
+                            Token {
+                                idx: 248,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Djn,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 251,
+                        },
+                        Token {
+                            idx: 252,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        PreDecrIndirectB,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 255,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        Instruction {
+            labels: [],
+            opcode: Dat,
+            modifier: None,
+            a_field: Field {
+                mode: Some(
+                    Immediate,
+                ),
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 259,
+                        },
+                    ],
+                },
+            },
+            b_field: Some(
+                Field {
+                    mode: Some(
+                        Immediate,
+                    ),
+                    expr: Expression {
+                        tokens: [
+                            Token {
+                                idx: 262,
+                            },
+                            Token {
+                                idx: 263,
+                            },
+                        ],
+                    },
+                },
+            ),
+        },
+        End(
+            None,
+        ),
+    ],
+)

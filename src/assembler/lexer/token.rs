@@ -1,3 +1,9 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineInfo {
+    pub line: usize,
+    pub column: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TokenKind {
     Opcode,
@@ -21,6 +27,7 @@ pub enum TokenKind {
     LeftAngleEq,
     RightAngleEq,
     Bang,
+    Ampersand,
     AndAnd,
     OrOr,
     LeftParen,
@@ -71,6 +78,10 @@ impl Token {
         let start = buffer.offsets[self.idx as usize];
         let end = start + buffer.lengths[self.idx as usize];
         (start as usize, end as usize)
+    }
+
+    pub fn line_info(&self, buffer: &TokenBuf<'_>) -> LineInfo {
+        buffer.line_info(*self)
     }
 }
 
@@ -156,5 +167,25 @@ impl<'a> TokenBuf<'a> {
         let offset = self.token_offset(tok) as usize;
         let length = self.token_length(tok) as usize;
         &self.source[offset..offset + length]
+    }
+
+    pub fn line_info(&self, token: Token) -> LineInfo {
+        let offset = self.token_offset(token) as usize;
+        let mut line = 1;
+        let mut column = 1;
+
+        for (i, byte) in self.source.bytes().enumerate() {
+            if i >= offset {
+                break;
+            }
+            if byte == b'\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+        }
+
+        LineInfo { line, column }
     }
 }

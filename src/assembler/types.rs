@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::assembler::lexer::Token;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warrior {
     pub name: Option<String>,
@@ -166,7 +168,9 @@ impl std::fmt::Display for Instruction {
 #[derive(Debug, PartialEq, Eq, Error, Clone)]
 pub enum ParserError {
     #[error("Unexpected token: {0:?}")]
-    UnexpectedToken(String),
+    UnexpectedToken(Token),
+    #[error("Can only assign to registers")]
+    InvalidAssignmentTarget,
     #[error("Invalid token: '{0}'")]
     InvalidToken(String),
     #[error("Invalid byte: '{0}'")]
