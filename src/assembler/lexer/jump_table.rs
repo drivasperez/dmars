@@ -35,7 +35,7 @@ const ERR: ByteHandler = |lex| {
 };
 
 const UNX: ByteHandler = |lex| {
-    let c = &lex.tokens.source()[lex.start..]
+    let c = &lex.source()[lex.start..]
         .chars()
         .next()
         .expect("We just encountered a character");

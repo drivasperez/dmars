@@ -2,10 +2,11 @@ use crate::assembler::types::ParserError;
 mod jump_table;
 mod token;
 
-pub use token::{LineInfo, Token, TokenBuf, TokenKind};
+pub use token::{LineInfo, Token, TokenKind};
 
 pub struct Lexer<'s> {
-    pub tokens: TokenBuf<'s>,
+    pub source: &'s str,
+    pub tokens: Vec<Token>,
     pub start: usize,
 }
 
@@ -14,18 +15,23 @@ type LexResult<T> = Result<T, ParserError>;
 impl<'s> Lexer<'s> {
     fn new(source: &'s str) -> Lexer<'s> {
         Self {
-            tokens: TokenBuf::new(source),
+            source,
+            tokens: vec![],
             start: 0,
         }
     }
 
-    pub fn lex(source: &'s str) -> LexResult<TokenBuf<'s>> {
+    pub fn source(&self) -> &'s str {
+        self.source
+    }
+
+    pub fn lex(source: &'s str) -> LexResult<Vec<Token>> {
         let lexer = Lexer::new(source);
         lexer.lex_source()
     }
 
     fn input(&self) -> &'s str {
-        self.tokens.source()
+        self.source
     }
 
     fn peek(&self) -> Option<u8> {
@@ -41,9 +47,16 @@ impl<'s> Lexer<'s> {
         self.input().as_bytes().get(self.start).copied()
     }
 
-    fn add_token(&mut self, token_type: TokenKind, offset: u32, length: u32) -> Token {
+    fn add_token(&mut self, kind: TokenKind, offset: u32, length: u32) -> Token {
         self.start += length as usize;
-        self.tokens.push(token_type, offset, length)
+        let tok = Token {
+            kind,
+            offset,
+            length,
+        };
+
+        self.tokens.push(tok);
+        tok
     }
 
     fn scan_identifier(&self) -> LexResult<(usize, &str)> {
@@ -244,7 +257,13 @@ impl<'s> Lexer<'s> {
         let total_length = (self.start as u32) - start_offset;
 
         // Don't use add_token since we've already managed self.start position manually
-        Ok(self.tokens.push(TokenKind::For, start_offset, total_length))
+        let tok = Token {
+            kind: TokenKind::For,
+            offset: start_offset,
+            length: total_length,
+        };
+        self.tokens.push(tok);
+        Ok(tok)
     }
 
     fn find_line_start(&self) -> usize {
@@ -344,7 +363,7 @@ impl<'s> Lexer<'s> {
         self.start = 0;
     }
 
-    fn lex_source(mut self) -> LexResult<TokenBuf<'s>> {
+    fn lex_source(mut self) -> LexResult<Vec<Token>> {
         // Skip everything before ;redcode comment if it exists
         self.skip_to_redcode_comment();
 
@@ -400,14 +419,15 @@ mod tests {
         ];
 
         for (i, &expected_kind) in expected.iter().enumerate() {
-            let token = tokens.tokens()[i];
-            assert_eq!(tokens.token_kind(token), expected_kind);
+            let token = tokens[i];
+            assert_eq!(token.kind, expected_kind);
         }
     }
 
     #[test]
     fn test_brackets_and_braces() {
-        let tokens = Lexer::lex("[ ] { }").unwrap();
+        let source = "[ ] { }";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 4);
 
         let expected = [
@@ -418,96 +438,100 @@ mod tests {
         ];
 
         for (i, &expected_kind) in expected.iter().enumerate() {
-            let token = tokens.tokens()[i];
-            assert_eq!(tokens.token_kind(token), expected_kind);
+            let token = tokens[i];
+            assert_eq!(token.kind, expected_kind);
         }
 
         // Check token content
-        assert_eq!(tokens.show_token(tokens.tokens()[0]), "[");
-        assert_eq!(tokens.show_token(tokens.tokens()[1]), "]");
-        assert_eq!(tokens.show_token(tokens.tokens()[2]), "{");
-        assert_eq!(tokens.show_token(tokens.tokens()[3]), "}");
+        assert_eq!(tokens[0].value(source), "[");
+        assert_eq!(tokens[1].value(source), "]");
+        assert_eq!(tokens[2].value(source), "{");
+        assert_eq!(tokens[3].value(source), "}");
     }
 
     #[test]
     fn test_numbers() {
-        let tokens = Lexer::lex("0 123 456").unwrap();
+        let source = "0 123 456";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 3);
 
         for i in 0..3 {
-            let token = tokens.tokens()[i];
-            assert_eq!(tokens.token_kind(token), TokenKind::Number);
+            let token = tokens[i];
+            assert_eq!(token.kind, TokenKind::Number);
         }
 
         // Check token content
-        assert_eq!(tokens.show_token(tokens.tokens()[0]), "0");
-        assert_eq!(tokens.show_token(tokens.tokens()[1]), "123");
-        assert_eq!(tokens.show_token(tokens.tokens()[2]), "456");
+        assert_eq!(tokens[0].value(source), "0");
+        assert_eq!(tokens[1].value(source), "123");
+        assert_eq!(tokens[2].value(source), "456");
     }
 
     #[test]
     fn test_opcodes() {
-        let buf = Lexer::lex("MOV ADD mov add").unwrap();
-        assert_eq!(buf.len(), 4);
+        let source = "MOV ADD mov add";
+        let tokens = Lexer::lex("MOV ADD mov add").unwrap();
+        assert_eq!(tokens.len(), 4);
 
-        let tokens = buf.tokens();
-        assert_eq!(tokens[0].kind(&buf), TokenKind::Opcode);
-        assert_eq!(tokens[1].kind(&buf), TokenKind::Opcode);
-        assert_eq!(tokens[2].kind(&buf), TokenKind::Opcode);
-        assert_eq!(tokens[3].kind(&buf), TokenKind::Opcode);
+        assert_eq!(tokens[0].kind, TokenKind::Opcode);
+        assert_eq!(tokens[1].kind, TokenKind::Opcode);
+        assert_eq!(tokens[2].kind, TokenKind::Opcode);
+        assert_eq!(tokens[3].kind, TokenKind::Opcode);
 
-        assert_eq!(tokens[0].value(&buf), "MOV");
-        assert_eq!(tokens[1].value(&buf), "ADD");
-        assert_eq!(tokens[2].value(&buf), "mov");
-        assert_eq!(tokens[3].value(&buf), "add");
+        assert_eq!(tokens[0].value(source), "MOV");
+        assert_eq!(tokens[1].value(source), "ADD");
+        assert_eq!(tokens[2].value(source), "mov");
+        assert_eq!(tokens[3].value(source), "add");
     }
 
     #[test]
     fn test_identifiers() {
-        let tokens = Lexer::lex("variable loop1 _test").unwrap();
+        let source = "variable loop1 _test";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 3);
 
         for i in 0..3 {
-            let token = tokens.tokens()[i];
-            assert_eq!(tokens.token_kind(token), TokenKind::Identifier);
+            let token = tokens[i];
+            assert_eq!(token.kind, TokenKind::Identifier);
         }
 
-        assert_eq!(tokens.show_token(tokens.tokens()[0]), "variable");
-        assert_eq!(tokens.show_token(tokens.tokens()[1]), "loop1");
-        assert_eq!(tokens.show_token(tokens.tokens()[2]), "_test");
+        assert_eq!(tokens[0].value(source), "variable");
+        assert_eq!(tokens[1].value(source), "loop1");
+        assert_eq!(tokens[2].value(source), "_test");
     }
 
     #[test]
     fn test_comments() {
-        let tokens = Lexer::lex("; This is a comment\nMOV").unwrap();
+        let source = "; This is a comment\nMOV";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 3);
 
-        let comment_token = tokens.tokens()[0];
-        let newline_token = tokens.tokens()[1];
-        let mov_token = tokens.tokens()[2];
+        let comment_token = tokens[0];
+        let newline_token = tokens[1];
+        let mov_token = tokens[2];
 
-        assert_eq!(tokens.token_kind(comment_token), TokenKind::Comment);
-        assert_eq!(tokens.token_kind(newline_token), TokenKind::Newline);
-        assert_eq!(tokens.token_kind(mov_token), TokenKind::Opcode);
+        assert_eq!(comment_token.kind, TokenKind::Comment);
+        assert_eq!(newline_token.kind, TokenKind::Newline);
+        assert_eq!(mov_token.kind, TokenKind::Opcode);
 
-        assert_eq!(tokens.show_token(comment_token), " This is a comment");
+        assert_eq!(comment_token.value(source), " This is a comment");
     }
 
     #[test]
     fn test_comment_windows_newline() {
-        let tokens = Lexer::lex("; Windows comment\r\nADD").unwrap();
+        let source = "; Windows comment\r\nADD";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 3);
 
-        let comment_token = tokens.tokens()[0];
-        assert_eq!(tokens.token_kind(comment_token), TokenKind::Comment);
-        assert_eq!(tokens.show_token(comment_token,), " Windows comment");
+        let comment_token = tokens[0];
+        assert_eq!(comment_token.kind, TokenKind::Comment);
+        assert_eq!(comment_token.value(source), " Windows comment");
 
-        let newline_token = tokens.tokens()[1];
-        assert_eq!(tokens.token_kind(newline_token), TokenKind::Newline);
+        let newline_token = tokens[1];
+        assert_eq!(newline_token.kind, TokenKind::Newline);
 
-        let add_token = tokens.tokens()[2];
-        assert_eq!(tokens.token_kind(add_token), TokenKind::Opcode);
-        assert_eq!(tokens.show_token(add_token), "ADD");
+        let add_token = tokens[2];
+        assert_eq!(add_token.kind, TokenKind::Opcode);
+        assert_eq!(add_token.value(source), "ADD");
     }
 
     #[test]
@@ -527,16 +551,16 @@ mod tests {
         ];
 
         assert_eq!(
-            tokens.tokens().len(),
+            tokens.len(),
             expected_kinds.len(),
             "Expected {} tokens, got {}",
             expected_kinds.len(),
-            tokens.tokens().len()
+            tokens.len()
         );
 
         for (i, &expected_kind) in expected_kinds.iter().enumerate() {
-            let token = tokens.tokens()[i];
-            let actual_kind = tokens.token_kind(token);
+            let token = tokens[i];
+            let actual_kind = token.kind;
             assert_eq!(
                 actual_kind,
                 expected_kind,
@@ -544,13 +568,13 @@ mod tests {
                 i,
                 expected_kind,
                 actual_kind,
-                tokens.token_value(token)
+                token.value(input)
             );
         }
 
         // Check the specific comment token content
-        let comment_token = tokens.tokens()[4];
-        let comment_content = tokens.token_value(comment_token);
+        let comment_token = tokens[4];
+        let comment_content = comment_token.value(input);
         assert_eq!(
             comment_content, "user-defined",
             "Comment token should contain ';user-defined', got '{}'",
@@ -563,15 +587,16 @@ mod tests {
         let tokens = Lexer::lex("  MOV\t123\n  ADD  ").unwrap();
         assert_eq!(tokens.len(), 4); // Now includes newline token
 
-        assert_eq!(tokens.token_kind(tokens.tokens()[0]), TokenKind::Opcode);
-        assert_eq!(tokens.token_kind(tokens.tokens()[1]), TokenKind::Number);
-        assert_eq!(tokens.token_kind(tokens.tokens()[2]), TokenKind::Newline);
-        assert_eq!(tokens.token_kind(tokens.tokens()[3]), TokenKind::Opcode);
+        assert_eq!(tokens[0].kind, TokenKind::Opcode);
+        assert_eq!(tokens[1].kind, TokenKind::Number);
+        assert_eq!(tokens[2].kind, TokenKind::Newline);
+        assert_eq!(tokens[3].kind, TokenKind::Opcode);
     }
 
     #[test]
     fn test_modifier_tokens() {
-        let tokens = Lexer::lex(".A .B .AB .X .F .I").unwrap();
+        let source = ".A .B .AB .X .F .I";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 6);
 
         let expected = [
@@ -584,22 +609,23 @@ mod tests {
         ];
 
         for (i, &expected_kind) in expected.iter().enumerate() {
-            let token = tokens.tokens()[i];
-            assert_eq!(tokens.token_kind(token), expected_kind);
+            let token = tokens[i];
+            assert_eq!(token.kind, expected_kind);
         }
 
         // Check token content
-        assert_eq!(tokens.show_token(tokens.tokens()[0]), ".A");
-        assert_eq!(tokens.show_token(tokens.tokens()[1]), ".B");
-        assert_eq!(tokens.show_token(tokens.tokens()[2]), ".AB");
-        assert_eq!(tokens.show_token(tokens.tokens()[3]), ".X");
-        assert_eq!(tokens.show_token(tokens.tokens()[4]), ".F");
-        assert_eq!(tokens.show_token(tokens.tokens()[5]), ".I");
+        assert_eq!(tokens[0].value(source), ".A");
+        assert_eq!(tokens[1].value(source), ".B");
+        assert_eq!(tokens[2].value(source), ".AB");
+        assert_eq!(tokens[3].value(source), ".X");
+        assert_eq!(tokens[4].value(source), ".F");
+        assert_eq!(tokens[5].value(source), ".I");
     }
 
     #[test]
     fn test_modifier_tokens_case_insensitive() {
-        let tokens = Lexer::lex(".a .b .ab .x .f .i").unwrap();
+        let source = ".a .b .ab .x .f .i";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 6);
 
         let expected = [
@@ -612,22 +638,23 @@ mod tests {
         ];
 
         for (i, &expected_kind) in expected.iter().enumerate() {
-            let token = tokens.tokens()[i];
-            assert_eq!(tokens.token_kind(token), expected_kind);
+            let token = tokens[i];
+            assert_eq!(token.kind, expected_kind);
         }
 
         // Check token content (should preserve original case)
-        assert_eq!(tokens.show_token(tokens.tokens()[0]), ".a");
-        assert_eq!(tokens.show_token(tokens.tokens()[1]), ".b");
-        assert_eq!(tokens.show_token(tokens.tokens()[2]), ".ab");
-        assert_eq!(tokens.show_token(tokens.tokens()[3]), ".x");
-        assert_eq!(tokens.show_token(tokens.tokens()[4]), ".f");
-        assert_eq!(tokens.show_token(tokens.tokens()[5]), ".i");
+        assert_eq!(tokens[0].value(source), ".a");
+        assert_eq!(tokens[1].value(source), ".b");
+        assert_eq!(tokens[2].value(source), ".ab");
+        assert_eq!(tokens[3].value(source), ".x");
+        assert_eq!(tokens[4].value(source), ".f");
+        assert_eq!(tokens[5].value(source), ".i");
     }
 
     #[test]
     fn test_opcode_with_modifiers() {
-        let tokens = Lexer::lex("MOV.A ADD.B CMP.AB JMP.X DIV.F NOP.I").unwrap();
+        let source = "MOV.A ADD.B CMP.AB JMP.X DIV.F NOP.I";
+        let tokens = Lexer::lex(source).unwrap();
         assert_eq!(tokens.len(), 12);
 
         let expected = [
@@ -646,17 +673,17 @@ mod tests {
         ];
 
         for (i, &expected_kind) in expected.iter().enumerate() {
-            let token = tokens.tokens()[i];
-            assert_eq!(tokens.token_kind(token), expected_kind);
+            let token = tokens[i];
+            assert_eq!(token.kind, expected_kind);
         }
 
         // Check some token content
-        assert_eq!(tokens.show_token(tokens.tokens()[0]), "MOV");
-        assert_eq!(tokens.show_token(tokens.tokens()[1]), ".A");
-        assert_eq!(tokens.show_token(tokens.tokens()[2]), "ADD");
-        assert_eq!(tokens.show_token(tokens.tokens()[3]), ".B");
-        assert_eq!(tokens.show_token(tokens.tokens()[4]), "CMP");
-        assert_eq!(tokens.show_token(tokens.tokens()[5]), ".AB");
+        assert_eq!(tokens[0].value(source), "MOV");
+        assert_eq!(tokens[1].value(source), ".A");
+        assert_eq!(tokens[2].value(source), "ADD");
+        assert_eq!(tokens[3].value(source), ".B");
+        assert_eq!(tokens[4].value(source), "CMP");
+        assert_eq!(tokens[5].value(source), ".AB");
     }
 
     #[test]
@@ -694,7 +721,7 @@ mod tests {
         ];
 
         for (i, &expected) in expected_types.iter().enumerate() {
-            assert_eq!(tokens.token_kind(tokens.tokens()[i]), expected);
+            assert_eq!(tokens[i].kind, expected);
         }
     }
 
@@ -714,16 +741,16 @@ mod tests {
         ];
 
         for (i, &expected) in expected_types.iter().enumerate() {
-            assert_eq!(tokens.token_kind(tokens.tokens()[i]), expected);
+            assert_eq!(tokens[i].kind, expected);
         }
 
         // Check token content
-        assert_eq!(tokens.show_token(tokens.tokens()[0]), "==");
-        assert_eq!(tokens.show_token(tokens.tokens()[1]), "!=");
-        assert_eq!(tokens.show_token(tokens.tokens()[2]), "<=");
-        assert_eq!(tokens.show_token(tokens.tokens()[3]), ">=");
-        assert_eq!(tokens.show_token(tokens.tokens()[4]), "&&");
-        assert_eq!(tokens.show_token(tokens.tokens()[5]), "||");
+        assert_eq!(tokens[0].value(input), "==");
+        assert_eq!(tokens[1].value(input), "!=");
+        assert_eq!(tokens[2].value(input), "<=");
+        assert_eq!(tokens[3].value(input), ">=");
+        assert_eq!(tokens[4].value(input), "&&");
+        assert_eq!(tokens[5].value(input), "||");
     }
 
     #[test]
@@ -743,7 +770,7 @@ mod tests {
         ];
 
         for (i, &expected) in expected_types.iter().enumerate() {
-            assert_eq!(tokens.token_kind(tokens.tokens()[i]), expected);
+            assert_eq!(tokens[i].kind, expected);
         }
     }
 
@@ -837,34 +864,54 @@ mod tests {
 
     #[test]
     fn test_comment_with_dashes() {
-        let input = ";-----------------------------------------------------------------------------";
+        let input =
+            ";-----------------------------------------------------------------------------";
         let tokens = Lexer::lex(input).unwrap();
-        
+
         assert_eq!(tokens.len(), 1);
-        let token = tokens.tokens()[0];
-        assert_eq!(tokens.token_kind(token), TokenKind::Comment);
-        assert_eq!(tokens.token_value(token), "-----------------------------------------------------------------------------");
+        let token = tokens[0];
+        assert_eq!(token.kind, TokenKind::Comment);
+        assert_eq!(
+            token.value(input),
+            "-----------------------------------------------------------------------------"
+        );
     }
 
     #[test]
     fn test_aeka_problematic_section() {
         let input = "cnt         for     65\n            dat     0,0\n            rof\n;-----------------------------------------------------------------------------\n;  Launch vectors";
-        
+
         println!("Input bytes around the problem area:");
         let bytes = input.as_bytes();
         for (i, &byte) in bytes.iter().enumerate() {
             if i >= 40 && i <= 80 {
-                println!("  {}: {} ('{}')", i, byte, if byte >= 32 && byte <= 126 { byte as char } else { '?' });
+                println!(
+                    "  {}: {} ('{}')",
+                    i,
+                    byte,
+                    if byte >= 32 && byte <= 126 {
+                        byte as char
+                    } else {
+                        '?'
+                    }
+                );
             }
         }
-        
+
         let result = Lexer::lex(input);
         match result {
             Ok(tokens) => {
                 println!("Successfully lexed {} tokens:", tokens.len());
-                for (i, token) in tokens.tokens().iter().enumerate() {
-                    let (start, end) = token.span(&tokens);
-                    println!("  {}: {:?} = '{}' (bytes {}-{})", i, tokens.token_kind(*token), tokens.token_value(*token), start, end);
+                for (i, token) in tokens.iter().enumerate() {
+                    let (start, end) = token.span();
+                    println!(
+                        "  {}: {:?} = '{}' (bytes {}-{})",
+                        i,
+                        token.kind,
+                        token.value(input),
+                        start,
+                        end
+                    );
                 }
             }
             Err(e) => {
@@ -877,31 +924,33 @@ mod tests {
     fn test_line_info() {
         let input = "MOV $1, @variable ; Copy\nADD #5\n  SUB @2, #3";
         let tokens = Lexer::lex(input).unwrap();
-        
+
         // Test first token (MOV) - should be at line 1, column 1
-        let mov_token = tokens.tokens()[0];
-        let mov_line_info = tokens.line_info(mov_token);
+        let mov_token = tokens[0];
+        let mov_line_info = mov_token.line_info(input);
         assert_eq!(mov_line_info.line, 1);
         assert_eq!(mov_line_info.column, 1);
-        
+
         // Test token on second line (ADD) - should be at line 2, column 1
-        let add_token = tokens.tokens().iter()
-            .find(|&token| tokens.token_kind(*token) == TokenKind::Opcode && tokens.token_value(*token) == "ADD")
+        let add_token = tokens
+            .iter()
+            .find(|&token| token.kind == TokenKind::Opcode && token.value(input) == "ADD")
             .expect("Should find ADD token");
-        let add_line_info = tokens.line_info(*add_token);
+        let add_line_info = add_token.line_info(input);
         assert_eq!(add_line_info.line, 2);
         assert_eq!(add_line_info.column, 1);
-        
+
         // Test token on third line with indentation (SUB) - should be at line 3, column 3
-        let sub_token = tokens.tokens().iter()
-            .find(|&token| tokens.token_kind(*token) == TokenKind::Opcode && tokens.token_value(*token) == "SUB")
+        let sub_token = tokens
+            .iter()
+            .find(|&token| token.kind == TokenKind::Opcode && token.value(input) == "SUB")
             .expect("Should find SUB token");
-        let sub_line_info = tokens.line_info(*sub_token);
+        let sub_line_info = sub_token.line_info(input);
         assert_eq!(sub_line_info.line, 3);
         assert_eq!(sub_line_info.column, 3);
-        
+
         // Test convenience method on Token
-        let mov_line_info_via_token = mov_token.line_info(&tokens);
+        let mov_line_info_via_token = mov_token.line_info(input);
         assert_eq!(mov_line_info_via_token.line, 1);
         assert_eq!(mov_line_info_via_token.column, 1);
     }

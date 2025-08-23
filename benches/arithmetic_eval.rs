@@ -5,7 +5,7 @@ use std::hint::black_box;
 
 fn eval_expression(input: &str) -> Result<i64, dmars::ArithmeticError> {
     let buf = Lexer::lex(input).unwrap();
-    ArithmeticEvaluator::evaluate(&buf, buf.tokens())
+    ArithmeticEvaluator::evaluate(input, &buf)
 }
 
 fn essential_benchmarks(c: &mut Criterion) {

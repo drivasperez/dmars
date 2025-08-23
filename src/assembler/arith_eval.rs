@@ -26,34 +26,38 @@
 //! ## Examples
 //! ```
 //! use dmars::ArithmeticEvaluator;
-//! use dmars::assembler::lexer::{Lexer, TokenBuf};
+//! use dmars::assembler::lexer::{Lexer};
 //!
 //! // Basic arithmetic
-//! let token_buffer = Lexer::lex("2 + 3 * 4").unwrap();
-//! let tokens = token_buffer.tokens();
-//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 14);
-//! let token_buffer = Lexer::lex("(2 + 3) * 4").unwrap();
-//! let tokens = token_buffer.tokens();
-//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 20);
+//! let source = "2 + 3 * 4";
+//! let tokens = Lexer::lex(source).unwrap();
+//! assert_eq!(ArithmeticEvaluator::evaluate(source, &tokens).unwrap(), 14);
+//!
+//! let source = "(2 + 3) * 4";
+//! let tokens = Lexer::lex(source).unwrap();
+//! assert_eq!(ArithmeticEvaluator::evaluate(source, &tokens).unwrap(), 20);
 //!
 //! // Comparisons and logical operations
-//! let token_buffer = Lexer::lex("5 > 3").unwrap();
-//! let tokens = token_buffer.tokens();
-//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
-//! let token_buffer = Lexer::lex("1 && 0").unwrap();
-//! let tokens = token_buffer.tokens();
-//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 0);
-//! let token_buffer = Lexer::lex("!0").unwrap();
-//! let tokens = token_buffer.tokens();
-//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
+//! let source = "5 > 3";
+//! let tokens = Lexer::lex(source).unwrap();
+//! assert_eq!(ArithmeticEvaluator::evaluate(source, &tokens).unwrap(), 1);
+//!
+//! let source = "1 && 0";
+//! let tokens = Lexer::lex(source).unwrap();
+//! assert_eq!(ArithmeticEvaluator::evaluate(source, &tokens).unwrap(), 0);
+//!
+//! let source = "!0";
+//! let tokens = Lexer::lex(source).unwrap();
+//! assert_eq!(ArithmeticEvaluator::evaluate(source, &tokens).unwrap(), 1);
 //!
 //! // Register variables
-//! let token_buffer = Lexer::lex("(a=2)*a").unwrap();
-//! let tokens = token_buffer.tokens();
-//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 4);
-//! let token_buffer = Lexer::lex("a=b=5").unwrap();
-//! let tokens = token_buffer.tokens();
-//! assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
+//! let source = "(a=2)*a";
+//! let tokens = Lexer::lex(source).unwrap();
+//! assert_eq!(ArithmeticEvaluator::evaluate(source, &tokens).unwrap(), 4);
+//!
+//! let source = "a=b=5";
+//! let tokens = Lexer::lex(source).unwrap();
+//! assert_eq!(ArithmeticEvaluator::evaluate(source, &tokens).unwrap(), 5);
 //! ```
 //!
 //! ## Error Handling
@@ -64,7 +68,7 @@
 
 use std::fmt;
 
-use crate::assembler::lexer::{Token, TokenBuf, TokenKind};
+use crate::assembler::lexer::{Token, TokenKind};
 use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 
 /// A stateless arithmetic expression evaluator.
@@ -72,100 +76,6 @@ use crate::assembler::types::{ArithmeticError, EvalError, ParserError};
 /// `ArithmeticEvaluator` provides a single static method to parse and evaluate arithmetic
 /// expressions. Each evaluation creates a fresh register context, so evaluations are
 /// independent of each other.
-///
-/// # Examples
-///
-/// Basic arithmetic operations:
-/// ```
-/// use dmars::ArithmeticEvaluator;
-/// use dmars::assembler::lexer::Lexer;
-///
-/// let token_buffer = Lexer::lex("2 + 3").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
-/// let token_buffer = Lexer::lex("10 / 2").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
-/// let token_buffer = Lexer::lex("2 * 3 + 4").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 10);
-/// ```
-///
-/// Expressions with parentheses:
-/// ```
-/// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Lexer;
-/// let token_buffer = Lexer::lex("(2 + 3) * 4").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 20);
-/// let token_buffer = Lexer::lex("2 * (3 + 4)").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 14);
-/// ```
-///
-/// Comparison and logical operations:
-/// ```
-/// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Lexer;
-/// let token_buffer = Lexer::lex("5 > 3").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
-/// let token_buffer = Lexer::lex("2 == 2").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
-/// let token_buffer = Lexer::lex("1 && 0").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 0);
-/// let token_buffer = Lexer::lex("!0").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 1);
-/// ```
-///
-/// Register variables and assignment:
-/// ```
-/// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Lexer;
-/// let token_buffer = Lexer::lex("a = 5").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
-/// let token_buffer = Lexer::lex("(a=2)*a").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 4);
-/// let token_buffer = Lexer::lex("a=b=c=7").unwrap();
-/// let tokens = token_buffer.tokens();
-/// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 7);
-/// ```
-///
-/// # Errors
-///
-/// Returns `ArithmeticError` for various error conditions:
-///
-/// ```should_panic
-/// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Lexer;
-/// // Division by zero
-/// let token_buffer = Lexer::lex("5 / 0").unwrap();
-/// let tokens = token_buffer.tokens();
-/// ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap();
-/// ```
-///
-/// ```should_panic
-/// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Lexer;
-/// // Unbound register
-/// let token_buffer = Lexer::lex("a + 1").unwrap();
-/// let tokens = token_buffer.tokens();
-/// ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap();
-/// ```
-///
-/// ```should_panic
-/// # use dmars::ArithmeticEvaluator;
-/// # use dmars::assembler::lexer::Lexer;
-/// // Invalid syntax
-/// let token_buffer = Lexer::lex("2 +").unwrap();
-/// let tokens = token_buffer.tokens();
-/// ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap();
-/// ```
 pub struct ArithmeticEvaluator;
 
 impl ArithmeticEvaluator {
@@ -183,29 +93,8 @@ impl ArithmeticEvaluator {
     /// * `Ok(i64)` - The evaluated result of the expression
     /// * `Err(ArithmeticError)` - Error information if parsing or evaluation fails
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use dmars::ArithmeticEvaluator;
-    /// use dmars::assembler::lexer::Lexer;
-    ///
-    /// // Simple arithmetic
-    /// let token_buffer = Lexer::lex("3 + 4").unwrap();
-    /// let tokens = token_buffer.tokens();
-    /// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 7);
-    ///
-    /// // With operator precedence
-    /// let token_buffer = Lexer::lex("2 + 3 * 4").unwrap();
-    /// let tokens = token_buffer.tokens();
-    /// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 14);
-    ///
-    /// // With register assignment
-    /// let token_buffer = Lexer::lex("(x=10) / 2").unwrap();
-    /// let tokens = token_buffer.tokens();
-    /// assert_eq!(ArithmeticEvaluator::evaluate(&token_buffer, tokens).unwrap(), 5);
-    /// ```
-    pub fn evaluate<'a>(buffer: &TokenBuf<'a>, input: &'a [Token]) -> Result<i64, ArithmeticError> {
-        let instructions = Parser::parse(buffer, input)?;
+    pub fn evaluate<'a>(source: &'a str, input: &'a [Token]) -> Result<i64, ArithmeticError> {
+        let instructions = ExpressionParser::parse(source, input)?;
         let mut registers = Registers::new();
         let result = execute_instructions(&instructions, &mut registers)?;
         Ok(result)
@@ -436,29 +325,26 @@ enum Instruction {
 
 // Lookup table for single-character tokens
 
-struct Parser<'a> {
-    token_buffer: &'a TokenBuf<'a>,
+struct ExpressionParser<'a> {
+    source: &'a str,
     tokens: &'a [Token],
     instructions: Vec<Instruction>,
     pos: usize,
 }
 
-impl<'a> Parser<'a> {
-    pub fn new(buffer: &'a TokenBuf, input: &'a [Token]) -> Self {
+impl<'a> ExpressionParser<'a> {
+    pub fn new(source: &'a str, tokens: &'a [Token]) -> Self {
         // Pre-allocate instructions vec based on rough estimate of input length
-        Parser {
-            token_buffer: buffer,
-            tokens: input,
+        ExpressionParser {
+            source,
+            tokens,
             instructions: Vec::new(),
             pos: 0,
         }
     }
 
-    pub fn parse(
-        buffer: &'a TokenBuf,
-        input: &'a [Token],
-    ) -> Result<Vec<Instruction>, ParserError> {
-        let mut parser = Parser::new(buffer, input);
+    pub fn parse(source: &'a str, tokens: &'a [Token]) -> Result<Vec<Instruction>, ParserError> {
+        let mut parser = ExpressionParser::new(source, tokens);
         parser.expr_bp(0)?;
 
         // Return the parsed instructions, ignoring any remaining tokens
@@ -484,15 +370,15 @@ impl<'a> Parser<'a> {
         };
 
         // Emit instruction for the left-hand side (primary expression)
-        match self.token_buffer.token_kind(next_token) {
+        match next_token.kind {
             TokenKind::Number => {
-                let ident = self.token_buffer.token_value(next_token);
+                let ident = next_token.value(self.source);
                 self.instructions
                     .push(Instruction::Push(ident.parse().unwrap()));
             }
             TokenKind::Identifier => {
                 // Must be a single lower-case character
-                let ident = self.token_buffer.token_value(next_token);
+                let ident = next_token.value(self.source);
                 if ident.len() != 1 {
                     return Err(ParserError::UnexpectedToken(next_token));
                 }
@@ -507,7 +393,7 @@ impl<'a> Parser<'a> {
             TokenKind::LeftParen => {
                 self.expr_bp(0)?;
                 match self.next() {
-                    Some(token) => match self.token_buffer.token_kind(token) {
+                    Some(token) => match token.kind {
                         TokenKind::RightParen => {}
                         _ => {
                             return Err(ParserError::UnexpectedToken(token));
@@ -534,7 +420,7 @@ impl<'a> Parser<'a> {
         }
 
         while let Some(token) = self.peek() {
-            let op = match self.token_buffer.token_kind(token) {
+            let op = match token.kind {
                 TokenKind::EqEq => BinaryOp::Eq,
                 TokenKind::BangEq => BinaryOp::Ne,
                 TokenKind::RightAngleEq => BinaryOp::Gte,
@@ -593,15 +479,13 @@ mod test {
     use crate::assembler::lexer::Lexer;
 
     fn parse_test_instructions(input: &str) -> Vec<Instruction> {
-        let token_buffer = Lexer::lex(input).unwrap();
-        let tokens = token_buffer.tokens();
-        Parser::parse(&token_buffer, tokens).unwrap()
+        let tokens = Lexer::lex(input).unwrap();
+        ExpressionParser::parse(input, &tokens).unwrap()
     }
 
     fn eval_helper(input: &str) -> Result<i64, ArithmeticError> {
-        let token_buffer = Lexer::lex(input).map_err(ArithmeticError::Parser)?;
-        let tokens = token_buffer.tokens();
-        ArithmeticEvaluator::evaluate(&token_buffer, tokens)
+        let tokens = Lexer::lex(input).map_err(ArithmeticError::Parser)?;
+        ArithmeticEvaluator::evaluate(input, &tokens)
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::assembler::{
-    lexer::{Token, TokenBuf, TokenKind},
+    lexer::{Token, TokenKind},
     types::{AddressMode, Modifier, Opcode, ParserError},
 };
 
@@ -54,24 +54,29 @@ pub struct Expression<'s> {
 
 #[derive(Debug)]
 pub struct Parser<'s> {
+    source: &'s str,
     tokens: &'s [Token],
     curr: usize,
 }
 
 impl<'s> Parser<'s> {
-    fn new(tokens: &'s [Token]) -> Self {
-        Parser { tokens, curr: 0 }
+    fn new(source: &'s str, tokens: &'s [Token]) -> Self {
+        Parser {
+            source,
+            tokens,
+            curr: 0,
+        }
     }
 }
 
 impl<'s> Parser<'s> {
-    pub fn parse(buf: &'s TokenBuf<'s>, tokens: &'s [Token]) -> ParseResult<Vec<AstNode<'s>>> {
-        let mut parser = Parser::new(tokens);
+    pub fn parse(source: &'s str, tokens: &'s [Token]) -> ParseResult<Vec<AstNode<'s>>> {
+        let mut parser = Parser::new(source, tokens);
         let mut output = Vec::new();
 
         loop {
             // Skip any newlines at the beginning or between statements
-            while parser.peek().map(|t| t.kind(buf)) == Some(TokenKind::Newline) {
+            while parser.peek().map(|t| t.kind) == Some(TokenKind::Newline) {
                 parser.next_token();
             }
 
@@ -80,16 +85,16 @@ impl<'s> Parser<'s> {
                 None => break,
             };
 
-            let kind = token.kind(buf);
+            let kind = token.kind;
             let result = match kind {
-                TokenKind::Comment => parser.parse_comment(buf),
-                TokenKind::Opcode => parser.parse_instruction(buf),
-                TokenKind::Identifier => parser.parse_labeled_statement(buf),
-                TokenKind::Equ => parser.parse_equ(buf),
-                TokenKind::Org => parser.parse_org(buf),
-                TokenKind::End => parser.parse_end(buf),
-                TokenKind::Assert => parser.parse_assert(buf),
-                TokenKind::For => parser.parse_for(buf),
+                TokenKind::Comment => parser.parse_comment(),
+                TokenKind::Opcode => parser.parse_instruction(),
+                TokenKind::Identifier => parser.parse_labeled_statement(),
+                TokenKind::Equ => parser.parse_equ(),
+                TokenKind::Org => parser.parse_org(),
+                TokenKind::End => parser.parse_end(),
+                TokenKind::Assert => parser.parse_assert(),
+                TokenKind::For => parser.parse_for(),
                 _ => return Err(ParserError::UnexpectedToken(token)),
             }?;
 
@@ -100,11 +105,11 @@ impl<'s> Parser<'s> {
             // After parsing a statement, expect either newline or end of input
             match parser.peek() {
                 None => break, // End of input is fine
-                Some(token) if token.kind(buf) == TokenKind::Comment => {
+                Some(token) if token.kind == TokenKind::Comment => {
                     // Consume any comment
                     parser.next_token();
                 }
-                Some(token) if token.kind(buf) == TokenKind::Newline => {
+                Some(token) if token.kind == TokenKind::Newline => {
                     // Newline is expected, continue to next iteration to consume it
                     continue;
                 }
@@ -118,9 +123,9 @@ impl<'s> Parser<'s> {
         Ok(output)
     }
 
-    pub fn parse_comment(&mut self, buf: &'s TokenBuf<'s>) -> ParseResult<Option<AstNode<'s>>> {
-        let token = self.expect_token(buf, &[TokenKind::Comment])?;
-        let comment = token.value(&buf).trim_start();
+    pub fn parse_comment(&mut self) -> ParseResult<Option<AstNode<'s>>> {
+        let token = self.expect_token(&[TokenKind::Comment])?;
+        let comment = token.value(self.source).trim_start();
         // TODO: I guess handle other whitespace
         let (cmd, rest) = comment.split_once(' ').unwrap_or((comment, ""));
 
@@ -147,18 +152,18 @@ impl<'s> Parser<'s> {
         Ok(Some(node))
     }
 
-    fn parse_instruction(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+    fn parse_instruction(&mut self) -> ParseResult<Option<AstNode<'s>>> {
         // This method now only handles instructions without labels
-        let opcode_s = self.expect_token(buf, &[TokenKind::Opcode])?.value(buf);
+        let opcode_s = self.expect_token(&[TokenKind::Opcode])?.value(self.source);
         let opcode = Opcode::from_token_value(opcode_s);
-        let modifier = self.parse_modifier(buf).ok();
+        let modifier = self.parse_modifier().ok();
 
-        let a_field = self.parse_field(buf, &[TokenKind::Comma, TokenKind::Newline])?;
+        let a_field = self.parse_field(&[TokenKind::Comma, TokenKind::Newline])?;
 
         // Parse optional comma and B field
-        let b_field = if self.peek().map(|t| t.kind(buf)) == Some(TokenKind::Comma) {
-            self.expect_token(buf, &[TokenKind::Comma])?; // consume comma
-            Some(self.parse_field(buf, &[TokenKind::Newline])?)
+        let b_field = if self.peek().map(|t| t.kind) == Some(TokenKind::Comma) {
+            self.expect_token(&[TokenKind::Comma])?; // consume comma
+            Some(self.parse_field(&[TokenKind::Newline])?)
         } else {
             None
         };
@@ -174,14 +179,14 @@ impl<'s> Parser<'s> {
         Ok(Some(instruction))
     }
 
-    fn parse_labeled_statement(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+    fn parse_labeled_statement(&mut self) -> ParseResult<Option<AstNode<'s>>> {
         let mut labels = Vec::new();
 
         // Collect all consecutive labels
         while let Some(token) = self.peek() {
-            if token.kind(buf) == TokenKind::Identifier {
+            if token.kind == TokenKind::Identifier {
                 let label_token = self.next_token().unwrap();
-                labels.push(label_token.value(buf));
+                labels.push(label_token.value(self.source));
             } else {
                 break;
             }
@@ -189,18 +194,18 @@ impl<'s> Parser<'s> {
 
         // Check what follows the labels
         match self.peek() {
-            Some(token) if token.kind(buf) == TokenKind::Opcode => {
+            Some(token) if token.kind == TokenKind::Opcode => {
                 // Labels followed by instruction
-                let opcode_s = self.expect_token(buf, &[TokenKind::Opcode])?.value(buf);
+                let opcode_s = self.expect_token(&[TokenKind::Opcode])?.value(self.source);
                 let opcode = Opcode::from_token_value(opcode_s);
-                let modifier = self.parse_modifier(buf).ok();
+                let modifier = self.parse_modifier().ok();
 
-                let a_field = self.parse_field(buf, &[TokenKind::Comma, TokenKind::Newline])?;
+                let a_field = self.parse_field(&[TokenKind::Comma, TokenKind::Newline])?;
 
                 // Parse optional comma and B field
-                let b_field = if self.peek().map(|t| t.kind(buf)) == Some(TokenKind::Comma) {
-                    self.expect_token(buf, &[TokenKind::Comma])?; // consume comma
-                    Some(self.parse_field(buf, &[TokenKind::Newline])?)
+                let b_field = if self.peek().map(|t| t.kind) == Some(TokenKind::Comma) {
+                    self.expect_token(&[TokenKind::Comma])?; // consume comma
+                    Some(self.parse_field(&[TokenKind::Newline])?)
                 } else {
                     None
                 };
@@ -215,11 +220,10 @@ impl<'s> Parser<'s> {
 
                 Ok(Some(instruction))
             }
-            Some(token) if token.kind(buf) == TokenKind::Equ => {
+            Some(token) if token.kind == TokenKind::Equ => {
                 // Labels followed by EQU
-                self.expect_token(buf, &[TokenKind::Equ])?; // consume EQU token
-                let value =
-                    self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
+                self.expect_token(&[TokenKind::Equ])?; // consume EQU token
+                let value = self.parse_expression(&[TokenKind::Newline, TokenKind::Comment])?;
 
                 // For now, just use the first label as the EQU name
                 if let Some(name) = labels.first() {
@@ -228,9 +232,9 @@ impl<'s> Parser<'s> {
                     Err(ParserError::UnexpectedToken(token))
                 }
             }
-            Some(token) if token.kind(buf) == TokenKind::For => {
+            Some(token) if token.kind == TokenKind::For => {
                 // Labels followed by FOR
-                self.parse_for_with_labels(buf, labels)
+                self.parse_for_with_labels(labels)
             }
             _ => {
                 // Standalone labels - for now just take the last one as a Label node
@@ -243,66 +247,58 @@ impl<'s> Parser<'s> {
         }
     }
 
-    fn parse_equ(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+    fn parse_equ(&mut self) -> ParseResult<Option<AstNode<'s>>> {
         // EQU without labels (shouldn't happen in valid redcode, but handle it)
-        self.expect_token(buf, &[TokenKind::Equ])?;
-        let value = self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
+        self.expect_token(&[TokenKind::Equ])?;
+        let value = self.parse_expression(&[TokenKind::Newline, TokenKind::Comment])?;
 
         // This creates an anonymous EQU - probably an error in practice
         Ok(Some(AstNode::Equ { name: "", value }))
     }
 
-    fn parse_org(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
-        self.expect_token(buf, &[TokenKind::Org])?;
-        let addr = self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
+    fn parse_org(&mut self) -> ParseResult<Option<AstNode<'s>>> {
+        self.expect_token(&[TokenKind::Org])?;
+        let addr = self.parse_expression(&[TokenKind::Newline, TokenKind::Comment])?;
         Ok(Some(AstNode::Org(addr)))
     }
 
-    fn parse_end(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
-        self.expect_token(buf, &[TokenKind::End])?;
+    fn parse_end(&mut self) -> ParseResult<Option<AstNode<'s>>> {
+        self.expect_token(&[TokenKind::End])?;
 
         // END can optionally have an expression for start address
-        let start_addr =
-            if self.peek().is_some() && self.peek().unwrap().kind(buf) != TokenKind::Newline {
-                Some(self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?)
-            } else {
-                None
-            };
+        let start_addr = if self.peek().is_some() && self.peek().unwrap().kind != TokenKind::Newline
+        {
+            Some(self.parse_expression(&[TokenKind::Newline, TokenKind::Comment])?)
+        } else {
+            None
+        };
 
         Ok(Some(AstNode::End(start_addr)))
     }
 
-    fn parse_assert(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
-        self.expect_token(buf, &[TokenKind::Assert])?;
-        let expr = self.parse_expression(buf, &[TokenKind::Newline, TokenKind::Comment])?;
+    fn parse_assert(&mut self) -> ParseResult<Option<AstNode<'s>>> {
+        self.expect_token(&[TokenKind::Assert])?;
+        let expr = self.parse_expression(&[TokenKind::Newline, TokenKind::Comment])?;
         Ok(Some(AstNode::Assert(expr)))
     }
 
-    fn parse_for(&mut self, buf: &'s TokenBuf) -> ParseResult<Option<AstNode<'s>>> {
+    fn parse_for(&mut self) -> ParseResult<Option<AstNode<'s>>> {
         // FOR without labels
-        self.parse_for_with_labels(buf, Vec::new())
+        self.parse_for_with_labels(Vec::new())
     }
 
-    fn parse_for_with_labels(
-        &mut self,
-        buf: &'s TokenBuf,
-        labels: Vec<&'s str>,
-    ) -> ParseResult<Option<AstNode<'s>>> {
-        let for_token = self.expect_token(buf, &[TokenKind::For])?;
+    fn parse_for_with_labels(&mut self, labels: Vec<&'s str>) -> ParseResult<Option<AstNode<'s>>> {
+        let for_token = self.expect_token(&[TokenKind::For])?;
 
         // The FOR token now contains the entire FOR/ROF block from the lexer
         // Extract just the body content (between FOR line and ROF line)
-        let body = self.extract_for_body_content(for_token, buf)?;
+        let body = self.extract_for_body_content(for_token)?;
 
         Ok(Some(AstNode::For { labels, body }))
     }
 
-    fn extract_for_body_content(
-        &self,
-        for_token: Token,
-        buf: &'s TokenBuf,
-    ) -> ParseResult<&'s str> {
-        let full_content = for_token.value(buf);
+    fn extract_for_body_content(&self, for_token: Token) -> ParseResult<&'s str> {
+        let full_content = for_token.value(self.source);
 
         // Find the first newline (end of the FOR line)
         let body_start = if let Some(first_newline) = full_content.find('\n') {
@@ -338,21 +334,13 @@ impl<'s> Parser<'s> {
         }
     }
 
-    fn parse_field(
-        &mut self,
-        buf: &'s TokenBuf,
-        terminators: &[TokenKind],
-    ) -> ParseResult<Field<'s>> {
-        let mode = self.parse_address_mode(buf).ok();
-        let expr = self.parse_expression(buf, terminators)?;
+    fn parse_field(&mut self, terminators: &[TokenKind]) -> ParseResult<Field<'s>> {
+        let mode = self.parse_address_mode().ok();
+        let expr = self.parse_expression(terminators)?;
         Ok(Field { mode, expr })
     }
 
-    fn parse_expression(
-        &mut self,
-        buf: &'s TokenBuf,
-        terminators: &[TokenKind],
-    ) -> ParseResult<Expression<'s>> {
+    fn parse_expression(&mut self, terminators: &[TokenKind]) -> ParseResult<Expression<'s>> {
         let start = self.curr;
 
         // Ensure we have at least one token to start with
@@ -362,7 +350,7 @@ impl<'s> Parser<'s> {
 
         // Consume tokens until we hit a terminator or EOF
         while let Some(token) = self.peek() {
-            let kind = token.kind(buf);
+            let kind = token.kind;
 
             // Stop if we encounter any of the terminating tokens
             if terminators.contains(&kind) {
@@ -384,7 +372,7 @@ impl<'s> Parser<'s> {
         Ok(expr)
     }
 
-    fn parse_address_mode(&mut self, buf: &TokenBuf) -> ParseResult<AddressMode> {
+    fn parse_address_mode(&mut self) -> ParseResult<AddressMode> {
         let token = self.peek().ok_or(ParserError::UnexpectedEof)?;
 
         // #       immediate
@@ -395,7 +383,7 @@ impl<'s> Parser<'s> {
         // *       indirect using A-field
         // {       predecrement indirect using A-field
         // }       postincrement indirect using A-field
-        let address_mode = match token.kind(buf) {
+        let address_mode = match token.kind {
             TokenKind::Hash => AddressMode::Immediate,
             TokenKind::Dollar => AddressMode::Direct,
             TokenKind::At => AddressMode::IndirectB,
@@ -412,11 +400,11 @@ impl<'s> Parser<'s> {
         Ok(address_mode)
     }
 
-    pub fn parse_modifier(&mut self, buf: &TokenBuf) -> ParseResult<Modifier> {
+    pub fn parse_modifier(&mut self) -> ParseResult<Modifier> {
         // Peek first to see if there's a modifier token
         let token = self.peek().ok_or(ParserError::UnexpectedEof)?;
 
-        let modifier = match token.kind(buf) {
+        let modifier = match token.kind {
             TokenKind::DotA => Modifier::A,
             TokenKind::DotB => Modifier::B,
             TokenKind::DotAB => Modifier::AB,
@@ -432,10 +420,10 @@ impl<'s> Parser<'s> {
         Ok(modifier)
     }
 
-    pub fn expect_token(&mut self, buf: &TokenBuf, kinds: &[TokenKind]) -> ParseResult<Token> {
+    pub fn expect_token(&mut self, kinds: &[TokenKind]) -> ParseResult<Token> {
         let token = self.next_token().ok_or(ParserError::UnexpectedEof)?;
         for &kind in kinds {
-            if token.kind(buf) == kind {
+            if token.kind == kind {
                 return Ok(token);
             }
         }
@@ -460,9 +448,8 @@ mod tests {
     // Note: These imports are available for future test expansions
 
     fn test_parse_succeeds(source: &str) {
-        let tokens_buf = Lexer::lex(source).unwrap();
-        let tokens = tokens_buf.tokens();
-        let result = Parser::parse(&tokens_buf, tokens);
+        let tokens = Lexer::lex(source).unwrap();
+        let result = Parser::parse(source, &tokens);
         assert!(
             result.is_ok(),
             "Failed to parse: {} - Error: {:?}",
@@ -472,9 +459,8 @@ mod tests {
     }
 
     fn test_parse_fails(source: &str) {
-        let tokens_buf = Lexer::lex(source).unwrap();
-        let tokens = tokens_buf.tokens();
-        let result = Parser::parse(&tokens_buf, tokens);
+        let tokens = Lexer::lex(source).unwrap();
+        let result = Parser::parse(source, &tokens);
         assert!(result.is_err(), "Expected parse failure for: {}", source);
     }
 
@@ -548,16 +534,16 @@ mod tests {
     #[test]
     fn test_stringization_tokenization() {
         // Test that & is now properly tokenized
-        let tokens_buf = Lexer::lex("imp&N").unwrap();
-        let tokens = tokens_buf.tokens();
+        let src = "imp&N";
+        let tokens = Lexer::lex("imp&N").unwrap();
 
         assert_eq!(tokens.len(), 3);
-        assert_eq!(tokens[0].kind(&tokens_buf), TokenKind::Identifier);
-        assert_eq!(tokens[0].value(&tokens_buf), "imp");
-        assert_eq!(tokens[1].kind(&tokens_buf), TokenKind::Ampersand);
-        assert_eq!(tokens[1].value(&tokens_buf), "&");
-        assert_eq!(tokens[2].kind(&tokens_buf), TokenKind::Identifier);
-        assert_eq!(tokens[2].value(&tokens_buf), "N");
+        assert_eq!(tokens[0].kind, TokenKind::Identifier);
+        assert_eq!(tokens[0].value(src), "imp");
+        assert_eq!(tokens[1].kind, TokenKind::Ampersand);
+        assert_eq!(tokens[1].value(src), "&");
+        assert_eq!(tokens[2].kind, TokenKind::Identifier);
+        assert_eq!(tokens[2].value(src), "N");
     }
 
     #[test]
@@ -573,20 +559,12 @@ mod tests {
     #[test]
     fn test_assert_tokenization() {
         // Test how assert statements are tokenized
-        let tokens_buf = Lexer::lex(";assert   CORESIZE == 8000").unwrap();
-        let tokens = tokens_buf.tokens();
-
-        println!(
-            "Tokens: {:?}",
-            tokens
-                .iter()
-                .map(|t| (t.kind(&tokens_buf), t.value(&tokens_buf)))
-                .collect::<Vec<_>>()
-        );
+        let input = ";assert   CORESIZE == 8000";
+        let tokens = Lexer::lex(input).unwrap();
 
         // Should have Assert token
-        assert_eq!(tokens[0].kind(&tokens_buf), TokenKind::Assert);
-        assert_eq!(tokens[0].value(&tokens_buf), ";assert");
+        assert_eq!(tokens[0].kind, TokenKind::Assert);
+        assert_eq!(tokens[0].value(input), ";assert");
     }
 
     #[test]
@@ -642,7 +620,7 @@ mod tests {
             // Try to parse the warrior file
             let snapshot_name = format!("parse_warrior_{}", filename.replace('.', "_"));
 
-            let tokens_buf = Lexer::lex(&content).unwrap();
+            let tokens = Lexer::lex(&content).unwrap();
 
             #[derive(Debug)]
             enum Snapshot<'a> {
@@ -650,12 +628,12 @@ mod tests {
                 Failure(String),
             }
 
-            let result = Parser::parse(&tokens_buf, tokens_buf.tokens()).map_err(|err| match err {
+            let result = Parser::parse(&content, &tokens).map_err(|err| match err {
                 ParserError::UnexpectedToken(token) => format!(
                     "Unexpected token at {:?}: {:?} '{}'",
-                    token.line_info(&tokens_buf),
-                    token.kind(&tokens_buf),
-                    token.value(&tokens_buf)
+                    token.line_info(&content),
+                    token.kind,
+                    token.value(&content)
                 ),
                 other => other.to_string(),
             });

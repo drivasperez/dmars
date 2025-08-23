@@ -14,13 +14,19 @@ Ok(
             Expression {
                 tokens: [
                     Token {
-                        idx: 13,
+                        kind: Identifier,
+                        offset: 173,
+                        length: 8,
                     },
                     Token {
-                        idx: 14,
+                        kind: EqEq,
+                        offset: 181,
+                        length: 2,
                     },
                     Token {
-                        idx: 15,
+                        kind: Number,
+                        offset: 183,
+                        length: 4,
                     },
                 ],
             },
@@ -30,7 +36,9 @@ Ok(
             value: Expression {
                 tokens: [
                     Token {
-                        idx: 20,
+                        kind: Number,
+                        offset: 201,
+                        length: 2,
                     },
                 ],
             },
@@ -40,7 +48,9 @@ Ok(
             value: Expression {
                 tokens: [
                     Token {
-                        idx: 24,
+                        kind: Number,
+                        offset: 216,
+                        length: 2,
                     },
                 ],
             },
@@ -50,19 +60,29 @@ Ok(
             value: Expression {
                 tokens: [
                     Token {
-                        idx: 28,
+                        kind: Identifier,
+                        offset: 231,
+                        length: 4,
                     },
                     Token {
-                        idx: 29,
+                        kind: Plus,
+                        offset: 235,
+                        length: 1,
                     },
                     Token {
-                        idx: 30,
+                        kind: Identifier,
+                        offset: 236,
+                        length: 6,
                     },
                     Token {
-                        idx: 31,
+                        kind: Plus,
+                        offset: 242,
+                        length: 1,
                     },
                     Token {
-                        idx: 32,
+                        kind: Identifier,
+                        offset: 243,
+                        length: 4,
                     },
                 ],
             },
@@ -72,19 +92,29 @@ Ok(
             value: Expression {
                 tokens: [
                     Token {
-                        idx: 36,
+                        kind: LeftParen,
+                        offset: 260,
+                        length: 1,
                     },
                     Token {
-                        idx: 37,
+                        kind: Number,
+                        offset: 261,
+                        length: 1,
                     },
                     Token {
-                        idx: 38,
+                        kind: Star,
+                        offset: 262,
+                        length: 1,
                     },
                     Token {
-                        idx: 39,
+                        kind: Identifier,
+                        offset: 263,
+                        length: 4,
                     },
                     Token {
-                        idx: 40,
+                        kind: RightParen,
+                        offset: 267,
+                        length: 1,
                     },
                 ],
             },
@@ -94,10 +124,14 @@ Ok(
             value: Expression {
                 tokens: [
                     Token {
-                        idx: 44,
+                        kind: Minus,
+                        offset: 281,
+                        length: 1,
                     },
                     Token {
-                        idx: 45,
+                        kind: Number,
+                        offset: 282,
+                        length: 3,
                     },
                 ],
             },
@@ -107,13 +141,19 @@ Ok(
             value: Expression {
                 tokens: [
                     Token {
-                        idx: 49,
+                        kind: Identifier,
+                        offset: 298,
+                        length: 5,
                     },
                     Token {
-                        idx: 50,
+                        kind: Plus,
+                        offset: 303,
+                        length: 1,
                     },
                     Token {
-                        idx: 51,
+                        kind: Number,
+                        offset: 304,
+                        length: 1,
                     },
                 ],
             },
@@ -122,7 +162,9 @@ Ok(
             Expression {
                 tokens: [
                     Token {
-                        idx: 55,
+                        kind: Identifier,
+                        offset: 319,
+                        length: 4,
                     },
                 ],
             },
@@ -140,7 +182,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 61,
+                            kind: Identifier,
+                            offset: 340,
+                            length: 4,
                         },
                     ],
                 },
@@ -151,7 +195,9 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 63,
+                                kind: Identifier,
+                                offset: 345,
+                                length: 4,
                             },
                         ],
                     },
@@ -171,7 +217,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 68,
+                            kind: Identifier,
+                            offset: 365,
+                            length: 5,
                         },
                     ],
                 },
@@ -182,16 +230,24 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 70,
+                                kind: Identifier,
+                                offset: 371,
+                                length: 5,
                             },
                             Token {
-                                idx: 71,
+                                kind: Minus,
+                                offset: 376,
+                                length: 1,
                             },
                             Token {
-                                idx: 72,
+                                kind: Identifier,
+                                offset: 377,
+                                length: 5,
                             },
                             Token {
-                                idx: 73,
+                                kind: Comment,
+                                offset: 391,
+                                length: 18,
                             },
                         ],
                     },
@@ -211,19 +267,29 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 78,
+                            kind: Identifier,
+                            offset: 426,
+                            length: 4,
                         },
                         Token {
-                            idx: 79,
+                            kind: Minus,
+                            offset: 430,
+                            length: 1,
                         },
                         Token {
-                            idx: 80,
+                            kind: Identifier,
+                            offset: 431,
+                            length: 4,
                         },
                         Token {
-                            idx: 81,
+                            kind: Plus,
+                            offset: 435,
+                            length: 1,
                         },
                         Token {
-                            idx: 82,
+                            kind: Identifier,
+                            offset: 436,
+                            length: 7,
                         },
                     ],
                 },
@@ -234,10 +300,14 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 84,
+                                kind: Identifier,
+                                offset: 444,
+                                length: 4,
                             },
                             Token {
-                                idx: 85,
+                                kind: Comment,
+                                offset: 451,
+                                length: 19,
                             },
                         ],
                     },
@@ -255,7 +325,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 89,
+                            kind: Identifier,
+                            offset: 486,
+                            length: 4,
                         },
                     ],
                 },
@@ -268,16 +340,24 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 92,
+                                kind: Identifier,
+                                offset: 492,
+                                length: 5,
                             },
                             Token {
-                                idx: 93,
+                                kind: Plus,
+                                offset: 497,
+                                length: 1,
                             },
                             Token {
-                                idx: 94,
+                                kind: Identifier,
+                                offset: 498,
+                                length: 6,
                             },
                             Token {
-                                idx: 95,
+                                kind: Comment,
+                                offset: 512,
+                                length: 25,
                             },
                         ],
                     },
@@ -297,7 +377,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 100,
+                            kind: Identifier,
+                            offset: 554,
+                            length: 7,
                         },
                     ],
                 },
@@ -308,7 +390,9 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 102,
+                                kind: Identifier,
+                                offset: 562,
+                                length: 5,
                             },
                         ],
                     },
@@ -328,7 +412,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 107,
+                            kind: Identifier,
+                            offset: 583,
+                            length: 4,
                         },
                     ],
                 },
@@ -341,10 +427,14 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 110,
+                                kind: Identifier,
+                                offset: 589,
+                                length: 4,
                             },
                             Token {
-                                idx: 111,
+                                kind: Comment,
+                                offset: 609,
+                                length: 14,
                             },
                         ],
                     },
@@ -364,7 +454,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 116,
+                            kind: Identifier,
+                            offset: 639,
+                            length: 5,
                         },
                     ],
                 },
@@ -377,7 +469,9 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 119,
+                                kind: Number,
+                                offset: 646,
+                                length: 1,
                             },
                         ],
                     },
@@ -397,7 +491,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 124,
+                            kind: Identifier,
+                            offset: 664,
+                            length: 7,
                         },
                     ],
                 },
@@ -408,7 +504,9 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 126,
+                                kind: Identifier,
+                                offset: 672,
+                                length: 4,
                             },
                         ],
                     },
@@ -426,7 +524,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 130,
+                            kind: Identifier,
+                            offset: 692,
+                            length: 4,
                         },
                     ],
                 },
@@ -437,7 +537,9 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 132,
+                                kind: Identifier,
+                                offset: 697,
+                                length: 4,
                             },
                         ],
                     },
@@ -457,7 +559,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 137,
+                            kind: Number,
+                            offset: 717,
+                            length: 1,
                         },
                     ],
                 },
@@ -468,7 +572,9 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 139,
+                                kind: Number,
+                                offset: 719,
+                                length: 1,
                             },
                         ],
                     },
@@ -486,7 +592,9 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 143,
+                            kind: Identifier,
+                            offset: 736,
+                            length: 4,
                         },
                     ],
                 },
@@ -499,7 +607,9 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 146,
+                                kind: Identifier,
+                                offset: 742,
+                                length: 5,
                             },
                         ],
                     },
@@ -521,13 +631,19 @@ Ok(
                 expr: Expression {
                     tokens: [
                         Token {
-                            idx: 152,
+                            kind: Number,
+                            offset: 764,
+                            length: 1,
                         },
                         Token {
-                            idx: 153,
+                            kind: Minus,
+                            offset: 765,
+                            length: 1,
                         },
                         Token {
-                            idx: 154,
+                            kind: Identifier,
+                            offset: 766,
+                            length: 4,
                         },
                     ],
                 },
@@ -540,13 +656,19 @@ Ok(
                     expr: Expression {
                         tokens: [
                             Token {
-                                idx: 157,
+                                kind: Number,
+                                offset: 772,
+                                length: 1,
                             },
                             Token {
-                                idx: 158,
+                                kind: Minus,
+                                offset: 773,
+                                length: 1,
                             },
                             Token {
-                                idx: 159,
+                                kind: Identifier,
+                                offset: 774,
+                                length: 4,
                             },
                         ],
                     },
