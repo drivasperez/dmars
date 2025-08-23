@@ -1,0 +1,7 @@
+---
+source: src/assembler/parser.rs
+expression: result
+---
+Err(
+    "Unexpected token at LineInfo { line: 4, column: 17 }: basic sanity",
+)

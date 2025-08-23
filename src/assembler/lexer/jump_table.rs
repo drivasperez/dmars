@@ -213,7 +213,7 @@ const U_P: ByteHandler = IDN;
 const L_Q: ByteHandler = IDN;
 const U_Q: ByteHandler = IDN;
 keyword_handler!(L_R, ("ROF", TokenKind::Rof));
-keyword_handler!(U_R, ("ORG", TokenKind::Rof));
+keyword_handler!(U_R, ("ROF", TokenKind::Rof));
 keyword_handler!(
     L_S,
     ("SUB", TokenKind::Opcode),

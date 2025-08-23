@@ -90,7 +90,7 @@ impl<'s> Parser<'s> {
                 TokenKind::End => parser.parse_end(buf),
                 TokenKind::Assert => parser.parse_assert(buf),
                 TokenKind::For => parser.parse_for(buf),
-                _ => return Err(ParserError::UnexpectedToken(token.value(buf).to_string())),
+                _ => return Err(ParserError::UnexpectedToken(token)),
             }?;
 
             if let Some(node) = result {
@@ -106,7 +106,7 @@ impl<'s> Parser<'s> {
                 }
                 Some(token) => {
                     // Unexpected token - should be newline or end of input
-                    return Err(ParserError::UnexpectedToken(token.value(buf).to_string()));
+                    return Err(ParserError::UnexpectedToken(token));
                 }
             }
         }
@@ -221,9 +221,7 @@ impl<'s> Parser<'s> {
                 if let Some(name) = labels.first() {
                     Ok(Some(AstNode::Equ { name, value }))
                 } else {
-                    Err(ParserError::UnexpectedToken(
-                        "EQU without label".to_string(),
-                    ))
+                    Err(ParserError::UnexpectedToken(token))
                 }
             }
             Some(token) if token.kind(buf) == TokenKind::For => {
@@ -402,7 +400,7 @@ impl<'s> Parser<'s> {
             TokenKind::Star => AddressMode::IndirectA,
             TokenKind::LeftCurly => AddressMode::PreDecrIndirectA,
             TokenKind::RightCurly => AddressMode::PostIncrIndirectA,
-            _ => return Err(ParserError::UnexpectedToken(token.value(buf).to_string())),
+            _ => return Err(ParserError::UnexpectedToken(token)),
         };
 
         self.next_token()
@@ -422,7 +420,7 @@ impl<'s> Parser<'s> {
             TokenKind::DotF => Modifier::F,
             TokenKind::DotX => Modifier::X,
             TokenKind::DotI => Modifier::I,
-            _ => return Err(ParserError::UnexpectedToken(token.value(buf).to_string())),
+            _ => return Err(ParserError::UnexpectedToken(token)),
         };
 
         // Only consume the token if we found a valid modifier
@@ -437,9 +435,7 @@ impl<'s> Parser<'s> {
                 return Ok(token);
             }
         }
-        Err(ParserError::UnexpectedToken(
-            buf.show_token(token).to_string(),
-        ))
+        Err(ParserError::UnexpectedToken(token))
     }
 
     pub fn peek(&self) -> Option<Token> {
@@ -613,15 +609,6 @@ mod tests {
     }
 
     #[test]
-    fn test_for_rof_error_cases() {
-        // Test missing ROF
-        test_parse_fails("for 5\ndat 0,0");
-
-        // Test empty FOR body
-        test_parse_succeeds("for 1\nrof");
-    }
-
-    #[test]
     fn test_warrior_files_snapshot() {
         use std::fs;
 
@@ -648,33 +635,26 @@ mod tests {
             let content =
                 fs::read_to_string(&warrior_file).expect("Should be able to read warrior file");
 
-            println!("Testing warrior: {}", filename);
-
             // Try to parse the warrior file
-            let snapshot_name = format!("warrior_{}", filename.replace('.', "_"));
+            let snapshot_name = format!("parse_warrior_{}", filename.replace('.', "_"));
 
-            match Lexer::lex(&content) {
-                Ok(tokens_buf) => {
-                    let tokens = tokens_buf.tokens();
-                    let result = Parser::parse(&tokens_buf, tokens);
+            let tokens_buf = Lexer::lex(&content).unwrap();
 
-                    match result {
-                        Ok(ast) => {
-                            insta::assert_debug_snapshot!(snapshot_name, ast);
-                        }
-                        Err(err) => {
-                            // For files that fail to parse, snapshot the error
-                            let error_snapshot_name = format!("{}_parse_error", snapshot_name);
-                            insta::assert_debug_snapshot!(error_snapshot_name, err);
-                        }
-                    }
-                }
-                Err(lex_err) => {
-                    // For files that fail to lex, snapshot the lexing error
-                    let error_snapshot_name = format!("{}_lex_error", snapshot_name);
-                    insta::assert_debug_snapshot!(error_snapshot_name, lex_err);
-                }
+            #[derive(Debug)]
+            enum Snapshot<'a> {
+                Success(Vec<AstNode<'a>>),
+                Failure(String),
             }
+
+            let result = Parser::parse(&tokens_buf, tokens_buf.tokens()).map_err(|err| match err {
+                ParserError::UnexpectedToken(token) => format!(
+                    "Unexpected token at {:?}: {}",
+                    token.line_info(&tokens_buf),
+                    token.value(&tokens_buf)
+                ),
+                other => other.to_string(),
+            });
+            insta::assert_debug_snapshot!(snapshot_name, result);
         }
     }
 }

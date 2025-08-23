@@ -1,7 +1,0 @@
----
-source: src/assembler/parser.rs
-expression: lex_err
----
-InvalidToken(
-    "",
-)

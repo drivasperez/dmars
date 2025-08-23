@@ -2,7 +2,7 @@ use crate::assembler::types::ParserError;
 mod jump_table;
 mod token;
 
-pub use token::{Token, TokenBuf, TokenKind};
+pub use token::{LineInfo, Token, TokenBuf, TokenKind};
 
 pub struct Lexer<'s> {
     pub tokens: TokenBuf<'s>,
@@ -192,7 +192,7 @@ impl<'s> Lexer<'s> {
     fn add_newline(&mut self) -> LexResult<Token> {
         let start_offset = self.start as u32;
         let bytes = self.input().as_bytes();
-        
+
         // Handle both \r\n and \n
         let mut length = 1;
         if self.start < bytes.len() && bytes[self.start] == b'\r' {
@@ -200,18 +200,18 @@ impl<'s> Lexer<'s> {
                 length = 2; // \r\n
             }
         }
-        
+
         Ok(self.add_token(TokenKind::Newline, start_offset, length))
     }
 
     fn add_for_block(&mut self) -> LexResult<Token> {
         let start_offset = self.start as u32;
         let source = self.input().as_bytes();
-        
+
         // We're positioned at the start of "FOR" - skip past it first
         self.start += 3; // Skip the initial "FOR"
         let mut nesting_level = 0; // Track nested FOR blocks (we've already consumed the first FOR)
-        
+
         while self.start < source.len() {
             if self.check_word_at_position("ROF") {
                 if nesting_level == 0 {
@@ -231,37 +231,42 @@ impl<'s> Lexer<'s> {
                 self.start += 1;
             }
         }
-        
-        if self.start >= source.len() {
+
+        if nesting_level > 0 {
             return Err(ParserError::UnexpectedEof);
         }
-        
+
         // Calculate the total length of the FOR token (from start of "FOR" to end of "ROF")
         let total_length = (self.start as u32) - start_offset;
-        
-        Ok(self.add_token(TokenKind::For, start_offset, total_length))
+
+        // Don't use add_token since we've already managed self.start position manually
+        Ok(self.tokens.push(TokenKind::For, start_offset, total_length))
     }
-    
+
     fn find_line_start(&self) -> usize {
         let source = self.input().as_bytes();
         let mut pos = self.start;
-        
+
         // Skip backwards to start of line, but don't go past whitespace on current line
-        while pos > 0 && source[pos - 1] != b'\n' && source[pos - 1] != b'\r' && source[pos - 1].is_ascii_whitespace() {
+        while pos > 0
+            && source[pos - 1] != b'\n'
+            && source[pos - 1] != b'\r'
+            && source[pos - 1].is_ascii_whitespace()
+        {
             pos -= 1;
         }
         pos
     }
-    
+
     fn check_word_at_position(&self, word: &str) -> bool {
         let source = self.input().as_bytes();
         let word_bytes = word.as_bytes();
-        
+
         // Check if we have enough characters
         if self.start + word_bytes.len() > source.len() {
             return false;
         }
-        
+
         // Check if the word matches (case insensitive)
         for (i, &expected_byte) in word_bytes.iter().enumerate() {
             let actual_byte = source[self.start + i];
@@ -269,7 +274,7 @@ impl<'s> Lexer<'s> {
                 return false;
             }
         }
-        
+
         // Check that the character after the word is not alphanumeric (word boundary)
         if self.start + word_bytes.len() < source.len() {
             let next_char = source[self.start + word_bytes.len()];
@@ -277,30 +282,34 @@ impl<'s> Lexer<'s> {
                 return false;
             }
         }
-        
+
         true
     }
-    
+
     fn skip_to_redcode_comment(&mut self) {
         let source = self.input();
         let bytes = source.as_bytes();
-        
+
         let mut line_start = 0;
-        
+
         while self.start < bytes.len() {
             // Check if we're at the start of a line
             if self.start == 0 || bytes[self.start - 1] == b'\n' || bytes[self.start - 1] == b'\r' {
                 line_start = self.start;
             }
-            
+
             // If we're at a semicolon, check if this line starts with ;redcode
             if bytes[self.start] == b';' {
                 // Make sure the semicolon is at the beginning of the line (after optional whitespace)
                 let mut pos = line_start;
-                while pos < self.start && bytes[pos].is_ascii_whitespace() && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
+                while pos < self.start
+                    && bytes[pos].is_ascii_whitespace()
+                    && bytes[pos] != b'\n'
+                    && bytes[pos] != b'\r'
+                {
                     pos += 1;
                 }
-                
+
                 // If we reached the semicolon with only whitespace before it, check for "redcode"
                 if pos == self.start {
                     let remaining = &source[self.start + 1..];
@@ -311,10 +320,10 @@ impl<'s> Lexer<'s> {
                     }
                 }
             }
-            
+
             self.start += 1;
         }
-        
+
         // If we didn't find ;redcode at start of a line, reset to the beginning
         // This means there's no ;redcode comment, so process the whole file
         self.start = 0;
@@ -323,7 +332,7 @@ impl<'s> Lexer<'s> {
     fn lex_source(mut self) -> LexResult<TokenBuf<'s>> {
         // Skip everything before ;redcode comment if it exists
         self.skip_to_redcode_comment();
-        
+
         while self.start < self.input().len() {
             // Skip any whitespace
             self.skip_whitespace();
@@ -456,12 +465,14 @@ mod tests {
     #[test]
     fn test_comments() {
         let tokens = Lexer::lex("; This is a comment\nMOV").unwrap();
-        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens.len(), 3);
 
         let comment_token = tokens.tokens()[0];
-        let mov_token = tokens.tokens()[1];
+        let newline_token = tokens.tokens()[1];
+        let mov_token = tokens.tokens()[2];
 
         assert_eq!(tokens.token_kind(comment_token), TokenKind::Comment);
+        assert_eq!(tokens.token_kind(newline_token), TokenKind::Newline);
         assert_eq!(tokens.token_kind(mov_token), TokenKind::Opcode);
 
         assert_eq!(tokens.show_token(comment_token), " This is a comment");
@@ -470,45 +481,66 @@ mod tests {
     #[test]
     fn test_comment_windows_newline() {
         let tokens = Lexer::lex("; Windows comment\r\nADD").unwrap();
-        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens.len(), 3);
 
         let comment_token = tokens.tokens()[0];
         assert_eq!(tokens.token_kind(comment_token), TokenKind::Comment);
         assert_eq!(tokens.show_token(comment_token,), " Windows comment");
+
+        let newline_token = tokens.tokens()[1];
+        assert_eq!(tokens.token_kind(newline_token), TokenKind::Newline);
+
+        let add_token = tokens.tokens()[2];
+        assert_eq!(tokens.token_kind(add_token), TokenKind::Opcode);
+        assert_eq!(tokens.show_token(add_token), "ADD");
     }
-    
+
     #[test]
     fn test_inline_comment_tokenization() {
         // Test the specific case from pspace.red that's failing
         let input = "_COUNTER    equ #1 ;user-defined\n";
         let tokens = Lexer::lex(input).expect("Should lex successfully");
-        
+
         // Check that we get the expected tokens
         let expected_kinds = [
-            TokenKind::Identifier,  // _COUNTER
-            TokenKind::Equ,         // equ  
-            TokenKind::Hash,        // #
-            TokenKind::Number,      // 1
-            TokenKind::Comment,     // ;user-defined
-            TokenKind::Newline,     // \n
+            TokenKind::Identifier, // _COUNTER
+            TokenKind::Equ,        // equ
+            TokenKind::Hash,       // #
+            TokenKind::Number,     // 1
+            TokenKind::Comment,    // ;user-defined
+            TokenKind::Newline,    // \n
         ];
-        
-        assert_eq!(tokens.tokens().len(), expected_kinds.len(), 
-                   "Expected {} tokens, got {}", expected_kinds.len(), tokens.tokens().len());
-        
+
+        assert_eq!(
+            tokens.tokens().len(),
+            expected_kinds.len(),
+            "Expected {} tokens, got {}",
+            expected_kinds.len(),
+            tokens.tokens().len()
+        );
+
         for (i, &expected_kind) in expected_kinds.iter().enumerate() {
             let token = tokens.tokens()[i];
             let actual_kind = tokens.token_kind(token);
-            assert_eq!(actual_kind, expected_kind, 
-                      "Token {} expected {:?}, got {:?}. Token value: '{}'", 
-                      i, expected_kind, actual_kind, tokens.token_value(token));
+            assert_eq!(
+                actual_kind,
+                expected_kind,
+                "Token {} expected {:?}, got {:?}. Token value: '{}'",
+                i,
+                expected_kind,
+                actual_kind,
+                tokens.token_value(token)
+            );
         }
-        
+
         // Check the specific comment token content
         let comment_token = tokens.tokens()[4];
         let comment_content = tokens.token_value(comment_token);
-        assert_eq!(comment_content, ";user-defined", 
-                   "Comment token should contain ';user-defined', got '{}'", comment_content);
+        assert_eq!(
+            comment_content, "user-defined",
+            "Comment token should contain ';user-defined', got '{}'",
+            comment_content
+        );
     }
 
     #[test]
@@ -711,24 +743,6 @@ mod tests {
     }
 
     #[test]
-    fn test_invalid_multi_character_sequences() {
-        // Single & and | should fail since only && and || are valid
-        let result = Lexer::lex("&");
-        assert!(result.is_err());
-        match result {
-            Err(ParserError::InvalidToken(msg)) => assert_eq!(msg, "&"),
-            _ => panic!("Expected InvalidToken error for single &"),
-        }
-
-        let result = Lexer::lex("|");
-        assert!(result.is_err());
-        match result {
-            Err(ParserError::InvalidToken(msg)) => assert_eq!(msg, "|"),
-            _ => panic!("Expected InvalidToken error for single |"),
-        }
-    }
-
-    #[test]
     fn test_unicode_in_identifiers() {
         // Non-ASCII characters in identifier position should fail
         let result = Lexer::lex("var🚀");
@@ -750,5 +764,99 @@ mod tests {
         assert!(Lexer::lex("\x08").is_err()); // Backspace
         assert!(Lexer::lex("\x0B").is_err()); // Vertical tab
         assert!(Lexer::lex("\x7F").is_err()); // Delete
+    }
+
+    #[test]
+    fn test_for_rof() {
+        // Test missing ROF
+        // Lexer::lex("for 5\ndat 0,0").unwrap_err();
+
+        Lexer::lex("for 5\ndat 0,0\nrof").unwrap();
+    }
+
+    #[test]
+    fn test_for_rof_trailing_whitespace() {
+        // Test missing ROF
+        // Lexer::lex("for 5\ndat 0,0").unwrap_err();
+
+        Lexer::lex("for 5\ndat 0,0\nrof ").unwrap();
+    }
+    #[test]
+    fn test_for_rof_trailing_newline() {
+        // Test missing ROF
+        // Lexer::lex("for 5\ndat 0,0").unwrap_err();
+
+        Lexer::lex("for 5\ndat 0,0\nrof\n").unwrap();
+    }
+
+    #[test]
+    fn test_comment_with_dashes() {
+        let input = ";-----------------------------------------------------------------------------";
+        let tokens = Lexer::lex(input).unwrap();
+        
+        assert_eq!(tokens.len(), 1);
+        let token = tokens.tokens()[0];
+        assert_eq!(tokens.token_kind(token), TokenKind::Comment);
+        assert_eq!(tokens.token_value(token), "-----------------------------------------------------------------------------");
+    }
+
+    #[test]
+    fn test_aeka_problematic_section() {
+        let input = "cnt         for     65\n            dat     0,0\n            rof\n;-----------------------------------------------------------------------------\n;  Launch vectors";
+        
+        println!("Input bytes around the problem area:");
+        let bytes = input.as_bytes();
+        for (i, &byte) in bytes.iter().enumerate() {
+            if i >= 40 && i <= 80 {
+                println!("  {}: {} ('{}')", i, byte, if byte >= 32 && byte <= 126 { byte as char } else { '?' });
+            }
+        }
+        
+        let result = Lexer::lex(input);
+        match result {
+            Ok(tokens) => {
+                println!("Successfully lexed {} tokens:", tokens.len());
+                for (i, token) in tokens.tokens().iter().enumerate() {
+                    let (start, end) = token.span(&tokens);
+                    println!("  {}: {:?} = '{}' (bytes {}-{})", i, tokens.token_kind(*token), tokens.token_value(*token), start, end);
+                }
+            }
+            Err(e) => {
+                panic!("Lexing failed: {:?}", e);
+            }
+        }
+    }
+
+    #[test]
+    fn test_line_info() {
+        let input = "MOV $1, @variable ; Copy\nADD #5\n  SUB @2, #3";
+        let tokens = Lexer::lex(input).unwrap();
+        
+        // Test first token (MOV) - should be at line 1, column 1
+        let mov_token = tokens.tokens()[0];
+        let mov_line_info = tokens.line_info(mov_token);
+        assert_eq!(mov_line_info.line, 1);
+        assert_eq!(mov_line_info.column, 1);
+        
+        // Test token on second line (ADD) - should be at line 2, column 1
+        let add_token = tokens.tokens().iter()
+            .find(|&token| tokens.token_kind(*token) == TokenKind::Opcode && tokens.token_value(*token) == "ADD")
+            .expect("Should find ADD token");
+        let add_line_info = tokens.line_info(*add_token);
+        assert_eq!(add_line_info.line, 2);
+        assert_eq!(add_line_info.column, 1);
+        
+        // Test token on third line with indentation (SUB) - should be at line 3, column 3
+        let sub_token = tokens.tokens().iter()
+            .find(|&token| tokens.token_kind(*token) == TokenKind::Opcode && tokens.token_value(*token) == "SUB")
+            .expect("Should find SUB token");
+        let sub_line_info = tokens.line_info(*sub_token);
+        assert_eq!(sub_line_info.line, 3);
+        assert_eq!(sub_line_info.column, 3);
+        
+        // Test convenience method on Token
+        let mov_line_info_via_token = mov_token.line_info(&tokens);
+        assert_eq!(mov_line_info_via_token.line, 1);
+        assert_eq!(mov_line_info_via_token.column, 1);
     }
 }

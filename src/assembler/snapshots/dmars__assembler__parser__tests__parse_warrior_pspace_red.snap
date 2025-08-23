@@ -1,0 +1,7 @@
+---
+source: src/assembler/parser.rs
+expression: result
+---
+Err(
+    "Unexpected token at LineInfo { line: 10, column: 41 }: must play at least two rounds",
+)
