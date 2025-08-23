@@ -2,6 +2,171 @@
 source: src/assembler/parser.rs
 expression: result
 ---
-Err(
-    "Unexpected token at LineInfo { line: 10, column: 41 }: must play at least two rounds",
+Ok(
+    [
+        Name(
+            "P-space demo",
+        ),
+        Author(
+            "Stefan",
+        ),
+        For {
+            labels: [],
+            body: "    This warrior demonstrates the new P-space features\n    of pMARS. It is by no means a competitive warrior.\n    By the way, this is a for/rof block comment.",
+        },
+        Assert(
+            Expression {
+                tokens: [
+                    Token {
+                        idx: 9,
+                    },
+                    Token {
+                        idx: 10,
+                    },
+                    Token {
+                        idx: 11,
+                    },
+                    Token {
+                        idx: 12,
+                    },
+                    Token {
+                        idx: 13,
+                    },
+                    Token {
+                        idx: 14,
+                    },
+                    Token {
+                        idx: 15,
+                    },
+                ],
+            },
+        ),
+        Equ {
+            name: "_RESULT",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 21,
+                    },
+                    Token {
+                        idx: 22,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "_COUNTER",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 27,
+                    },
+                    Token {
+                        idx: 28,
+                    },
+                ],
+            },
+        },
+        Equ {
+            name: "_STRATEGY",
+            value: Expression {
+                tokens: [
+                    Token {
+                        idx: 33,
+                    },
+                    Token {
+                        idx: 34,
+                    },
+                ],
+            },
+        },
+        For {
+            labels: [],
+            body: "    ldp _COUNTER,#0     ;increment a round counter\n    add #1,-1\n    stp.b -2,_COUNTER\n\nstr ldp _STRATEGY,#0    ;load strategy\n\nres ldp _RESULT,#0      ;load last result into B-field\n    sne #-1,res         ;is this the first round, i.e. no result?\n    jmp naive           ;don't know what's going on yet\n    jmz loss,res        ;a zero indicates a loss in the last round\n  for WARRIORS <= 2     ;standard one-on-one\n    djn tie,res\n    jmp win\n  rof WARRIORS <= 2\n  for WARRIORS > 2      ;multi-warrior\n    slt #10,res         ;won with ten other warriors or less?\n    jmp win\n    jmp tie\n  rof WARRIORS > 2",
+        },
+        Instruction {
+            labels: [
+                "naive",
+            ],
+            opcode: Jmp,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 43,
+                        },
+                        Token {
+                            idx: 44,
+                        },
+                    ],
+                },
+            },
+            b_field: None,
+        },
+        Instruction {
+            labels: [
+                "win",
+            ],
+            opcode: Jmp,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 48,
+                        },
+                        Token {
+                            idx: 49,
+                        },
+                    ],
+                },
+            },
+            b_field: None,
+        },
+        Instruction {
+            labels: [
+                "loss",
+            ],
+            opcode: Jmp,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 55,
+                        },
+                        Token {
+                            idx: 56,
+                        },
+                    ],
+                },
+            },
+            b_field: None,
+        },
+        Instruction {
+            labels: [
+                "tie",
+            ],
+            opcode: Jmp,
+            modifier: None,
+            a_field: Field {
+                mode: None,
+                expr: Expression {
+                    tokens: [
+                        Token {
+                            idx: 62,
+                        },
+                        Token {
+                            idx: 63,
+                        },
+                    ],
+                },
+            },
+            b_field: None,
+        },
+    ],
 )

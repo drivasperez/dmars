@@ -100,6 +100,10 @@ impl<'s> Parser<'s> {
             // After parsing a statement, expect either newline or end of input
             match parser.peek() {
                 None => break, // End of input is fine
+                Some(token) if token.kind(buf) == TokenKind::Comment => {
+                    // Consume any comment
+                    parser.next_token();
+                }
                 Some(token) if token.kind(buf) == TokenKind::Newline => {
                     // Newline is expected, continue to next iteration to consume it
                     continue;
@@ -648,8 +652,9 @@ mod tests {
 
             let result = Parser::parse(&tokens_buf, tokens_buf.tokens()).map_err(|err| match err {
                 ParserError::UnexpectedToken(token) => format!(
-                    "Unexpected token at {:?}: {}",
+                    "Unexpected token at {:?}: {:?} '{}'",
                     token.line_info(&tokens_buf),
+                    token.kind(&tokens_buf),
                     token.value(&tokens_buf)
                 ),
                 other => other.to_string(),

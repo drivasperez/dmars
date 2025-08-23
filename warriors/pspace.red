@@ -41,5 +41,3 @@ win     jmp 0           ;use _STRATEGY in str to find out what we
 loss    jmp 0           ;look at _STRATEGY and do something else, update
                         ;_STRATEGY
 tie     jmp 0           ;who knows?
-
-The     End

@@ -217,11 +217,15 @@ impl<'s> Lexer<'s> {
                 if nesting_level == 0 {
                     // Found the matching ROF for our initial FOR - include it in the token
                     self.start += 3; // Skip "ROF"
+                    // Skip to end of line to consume any comment text after ROF
+                    self.skip_to_end_of_line();
                     break;
                 } else {
                     // This ROF matches a nested FOR
                     nesting_level -= 1;
                     self.start += 3; // Skip "ROF"
+                    // Skip to end of line to consume any comment text after ROF
+                    self.skip_to_end_of_line();
                 }
             } else if self.check_word_at_position("FOR") {
                 // Found a nested FOR
@@ -284,6 +288,17 @@ impl<'s> Lexer<'s> {
         }
 
         true
+    }
+
+    fn skip_to_end_of_line(&mut self) {
+        let source = self.input().as_bytes();
+        while self.start < source.len() {
+            let byte = source[self.start];
+            if byte == b'\n' || byte == b'\r' {
+                break;
+            }
+            self.start += 1;
+        }
     }
 
     fn skip_to_redcode_comment(&mut self) {
@@ -787,6 +802,37 @@ mod tests {
         // Lexer::lex("for 5\ndat 0,0").unwrap_err();
 
         Lexer::lex("for 5\ndat 0,0\nrof\n").unwrap();
+    }
+
+    #[test]
+    fn test_for_rof_with_comment() {
+        // Test ROF with trailing comment text (as per redcode spec)
+        Lexer::lex("for 5\ndat 0,0\nrof this is a comment").unwrap();
+    }
+
+    #[test]
+    fn test_for_rof_with_complex_comment() {
+        // Test ROF with complex comment containing symbols and spaces
+        Lexer::lex("for 3\nmov 0,1\nrof WARRIORS > 2").unwrap();
+    }
+
+    #[test]
+    fn test_for_rof_with_comment_and_newline() {
+        // Test ROF with comment followed by newline
+        Lexer::lex("for 2\nnop\nrof some comment\n").unwrap();
+    }
+
+    #[test]
+    fn test_nested_for_rof_with_comments() {
+        // Test nested FOR/ROF blocks where both have comments
+        Lexer::lex("for 2\n  for 3\n    dat 0,0\n  rof inner comment\nrof outer comment").unwrap();
+    }
+
+    #[test]
+    fn test_for_rof_pspace_scenario() {
+        // Test the specific case from pspace.red that was failing
+        let input = "for WARRIORS > 2\n  slt #10,res\n  jmp win\nrof WARRIORS > 2";
+        Lexer::lex(input).unwrap();
     }
 
     #[test]
