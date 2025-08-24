@@ -315,11 +315,11 @@ impl<'s> Parser<'s> {
             .or_else(|| full_content.rfind("rof"))
         {
             // Find the start of the line containing ROF
-            let rof_line_start = full_content[..rof_pos]
+            
+            full_content[..rof_pos]
                 .rfind('\n')
                 .map(|pos| pos + 1)
-                .unwrap_or(0);
-            rof_line_start
+                .unwrap_or(0)
         } else {
             // No ROF found, include everything after the FOR line
             full_content.len()

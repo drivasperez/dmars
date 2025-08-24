@@ -44,13 +44,13 @@ impl<'s> Lexer<'s> {
 
     fn add_token(&mut self, kind: TokenKind, offset: u32, length: u32) -> Token {
         self.start += length as usize;
-        let tok = Token {
+        
+
+        Token {
             kind,
             offset,
             length,
-        };
-
-        tok
+        }
     }
 
     fn scan_identifier(&self) -> LexResult<(usize, &str)> {
@@ -202,11 +202,10 @@ impl<'s> Lexer<'s> {
 
         // Handle both \r\n and \n
         let mut length = 1;
-        if self.start < bytes.len() && bytes[self.start] == b'\r' {
-            if self.start + 1 < bytes.len() && bytes[self.start + 1] == b'\n' {
+        if self.start < bytes.len() && bytes[self.start] == b'\r'
+            && self.start + 1 < bytes.len() && bytes[self.start + 1] == b'\n' {
                 length = 2; // \r\n
             }
-        }
 
         Ok(self.add_token(TokenKind::Newline, start_offset, length))
     }

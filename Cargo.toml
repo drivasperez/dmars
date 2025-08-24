@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 logos = "0.15.1"
+memchr = "2.7.5"
+regex = "1.11.1"
 thiserror = "2.0.15"
 
 [dev-dependencies]
@@ -13,4 +15,8 @@ insta = { version = "1.43.1", features = ["yaml"] }
 
 [[bench]]
 name = "arithmetic_eval"
+harness = false
+
+[[bench]]
+name = "ptoken_lexer"
 harness = false
