@@ -1,0 +1,20 @@
+---
+source: src/asm/preprocessor/normalize.rs
+expression: lines
+---
+[
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Empty [empty] (comment@0)",
+    "Code [0..29] (opcode@0, op:1)",
+    "Code [0..12] (opcode@0, op:1)",
+]

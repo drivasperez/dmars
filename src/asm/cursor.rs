@@ -22,6 +22,12 @@ impl<'a> Cursor<'a> {
     pub fn eof(&self) -> bool {
         self.pos >= self.len
     }
+
+    #[inline]
+    pub fn set_pos(&mut self, pos: usize) {
+        self.pos = pos.min(self.len);
+    }
+
     #[inline]
     pub fn peek(&self) -> Option<u8> {
         if self.eof() {

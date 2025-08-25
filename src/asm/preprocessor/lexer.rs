@@ -1,15 +1,55 @@
+use super::error::PreprocessorError;
 use crate::asm::cursor::Cursor;
 use crate::asm::types::Span;
-use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum PreprocessorError {
-    #[error("Unexpected end of file")]
-    UnexpectedEof,
-    #[error("Unexpected token: '{0}'")]
-    UnexpectedChar(char),
-    #[error("Unknown keyword")]
-    UnknownKeyword,
+#[derive(Debug, Clone, Copy)]
+enum LineEvent {
+    Comment(usize), // Position of ';'
+    For(usize),     // Position of 'for' keyword
+    Rof(usize),     // Position of 'rof' keyword
+}
+
+impl LineEvent {
+    fn pos(&self) -> usize {
+        match self {
+            LineEvent::Comment(pos) | LineEvent::For(pos) | LineEvent::Rof(pos) => *pos,
+        }
+    }
+}
+
+fn find_next_line_event(search: &[u8]) -> Option<LineEvent> {
+    // Find comment
+    let comment_pos = memchr::memchr(b';', search).map(|pos| LineEvent::Comment(pos));
+
+    // Find 'for' keyword
+    let mut offset = 0;
+    let mut for_pos = None;
+    while let Some(dist) = memchr::memchr2(b'f', b'F', &search[offset..]) {
+        let abs_pos = offset + dist;
+        if at_kw_ci(search, abs_pos, b"for") {
+            for_pos = Some(LineEvent::For(abs_pos));
+            break;
+        }
+        offset = abs_pos + 1;
+    }
+
+    // Find 'rof' keyword
+    let mut offset = 0;
+    let mut rof_pos = None;
+    while let Some(dist) = memchr::memchr2(b'r', b'R', &search[offset..]) {
+        let abs_pos = offset + dist;
+        if at_kw_ci(search, abs_pos, b"rof") {
+            rof_pos = Some(LineEvent::Rof(abs_pos));
+            break; // Take first occurrence
+        }
+        offset = abs_pos + 1;
+    }
+
+    // Return the event with minimum position
+    [comment_pos, for_pos, rof_pos]
+        .into_iter()
+        .filter_map(|event| event)
+        .min_by_key(|event| event.pos())
 }
 
 #[inline]
@@ -48,7 +88,7 @@ fn at_kw_ci(bytes: &[u8], pos: usize, kw: &[u8]) -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PTokenKind {
     Whitespace,
     Opcode,
@@ -73,8 +113,8 @@ pub enum PTokenKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PToken {
-    span: Span,
-    kind: PTokenKind,
+    pub span: Span,
+    pub kind: PTokenKind,
 }
 
 impl PToken {
@@ -84,6 +124,14 @@ impl PToken {
             self.kind,
             &s[self.span.start()..self.span.end()]
         )
+    }
+
+    pub fn kind(&self) -> PTokenKind {
+        self.kind
+    }
+
+    pub fn span(&self) -> &Span {
+        &self.span
     }
 }
 
@@ -128,7 +176,6 @@ pub struct Lexer<'s> {
     cursor: Cursor<'s>,
     output: Vec<PToken>,
     mode: LexerMode,
-    for_nesting_level: u32,
     token_start: usize,
 }
 
@@ -140,7 +187,6 @@ impl<'s> Lexer<'s> {
             cursor: Cursor::new(input),
             output: Vec::new(),
             mode: LexerMode::Default,
-            for_nesting_level: 0,
             token_start: 0,
         }
     }
@@ -317,7 +363,6 @@ impl<'s> Lexer<'s> {
     fn lex_for(&mut self) -> LexResult<()> {
         match self.lex_keyword("for", PTokenKind::For) {
             Ok(()) => {
-                self.for_nesting_level += 1;
                 self.mode = LexerMode::ParsingForExpression;
                 Ok(())
             }
@@ -451,118 +496,67 @@ impl<'s> Lexer<'s> {
     }
 
     fn lex_for_body(&mut self) -> LexResult<()> {
-        // Process line-by-line: collect entire lines and analyze each for FOR/ROF keywords
-        let start_pos = self.cursor.pos();
-        let mut pos = start_pos;
-        let line_start = pos;
-        
-        // Get bytes reference in a limited scope to avoid borrow issues
-        let (line_end, has_newline, bytes_len) = {
-            let bytes = self.cursor.bytes();
-            
-            // Find the end of the current line
-            while pos < bytes.len() && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
-                pos += 1;
+        let mut for_nesting_level = 1;
+        let mut curr = self.cursor.pos();
+        let bytes_len = self.cursor.bytes().len();
+
+        loop {
+            if curr >= bytes_len {
+                return Err(PreprocessorError::UnterminatedFor);
             }
-            
-            let line_end = pos;
-            let has_newline = pos < bytes.len() && (bytes[pos] == b'\n' || bytes[pos] == b'\r');
-            (line_end, has_newline, bytes.len())
-        };
-        
-        // Analyze this line for FOR/ROF keywords
-        let line_bytes = {
-            let bytes = self.cursor.bytes();
-            &bytes[line_start..line_end]
-        };
-        
-        let mut line_pos = 0;
-        while line_pos < line_bytes.len() {
-            // Skip whitespace
-            while line_pos < line_bytes.len() && (line_bytes[line_pos] == b' ' || line_bytes[line_pos] == b'\t') {
-                line_pos += 1;
-            }
-            
-            // Check for keywords at this position
-            if line_pos < line_bytes.len() {
-                if at_kw_ci(line_bytes, line_pos, b"for") {
-                    // Found nested FOR, increment nesting level
-                    self.for_nesting_level += 1;
-                    line_pos += 3; // Skip past "for"
-                } else if at_kw_ci(line_bytes, line_pos, b"rof") {
-                    // Found ROF on this line - check if it's terminating
-                    if self.for_nesting_level == 1 {
-                        // This ROF will close our FOR block
-                        // Position cursor at start of this line so ROF gets processed separately
-                        while self.cursor.pos() < line_start {
-                            self.cursor.advance(1);
-                        }
-                        
-                        if self.token_start < line_start {
-                            // We have content to emit before this ROF line
+
+            dbg!(String::from_utf8_lossy(&self.cursor.bytes()[curr..]));
+
+            let search = &self.cursor.bytes()[curr..];
+            let eof_dist = bytes_len - curr;
+
+            let end_of_current_line = memchr::memchr2(b'\n', b'\r', search);
+            let start_of_next_line = end_of_current_line
+                .map(|pos| match search[pos] {
+                    b'\n' => pos + 1,
+                    b'\r' => pos + 2,
+                    _ => unreachable!(),
+                })
+                .unwrap_or(eof_dist);
+
+            let newline_length = end_of_current_line.map_or(0, |pos| match search[pos] {
+                b'\n' => 1,
+                b'\r' => 2,
+                _ => unreachable!(),
+            });
+
+            match dbg!(find_next_line_event(&search[..start_of_next_line])) {
+                Some(LineEvent::Comment(_)) => {
+                    // Skip to end of line (comment extends to newline)
+                    curr += start_of_next_line;
+                }
+                Some(LineEvent::For(_)) => {
+                    for_nesting_level += 1;
+                    curr += start_of_next_line;
+                }
+                Some(LineEvent::Rof(_)) => {
+                    for_nesting_level -= 1;
+                    if dbg!(for_nesting_level) == 0 {
+                        if curr > self.cursor.pos() {
+                            // Backtrack to the end of the raw string (i.e., we want to tokenize the newline)
+                            self.cursor.advance(curr - newline_length);
                             self.add_token(PTokenKind::RawString);
                         }
+                        // Otherwise the raw string is zero-length, so don't emit anything.
+
                         self.mode = LexerMode::Default;
-                        return Ok(());
+                        break;
                     } else {
-                        // Non-terminating ROF, decrement nesting level
-                        self.for_nesting_level -= 1;
-                        line_pos += 3; // Skip past "rof"
+                        curr += start_of_next_line;
                     }
-                } else {
-                    // Regular character, move forward
-                    line_pos += 1;
+                }
+                None => {
+                    // No interesting events on this line, skip to end
+                    curr += start_of_next_line;
                 }
             }
         }
-        
-        // We've analyzed the current line and it doesn't contain a terminating ROF
-        // Now check if the next line contains a terminating ROF
-        let mut final_pos = line_end;
-        if has_newline {
-            let peek_result = {
-                let bytes = self.cursor.bytes();
-                
-                // We're at a newline - peek ahead to the next line
-                let mut peek_pos = line_end + 1; // Move past newline
-                
-                // Skip whitespace at start of next line
-                while peek_pos < bytes.len() && (bytes[peek_pos] == b' ' || bytes[peek_pos] == b'\t') {
-                    peek_pos += 1;
-                }
-                
-                // Check if next line starts with ROF that would terminate
-                peek_pos < bytes.len() && at_kw_ci(bytes, peek_pos, b"rof") && self.for_nesting_level == 1
-            };
-            
-            if peek_result {
-                // Next line has terminating ROF - emit current content and switch back
-                while self.cursor.pos() < line_end {
-                    self.cursor.advance(1);
-                }
-                if self.token_start < line_end {
-                    self.add_token(PTokenKind::RawString);
-                }
-                self.mode = LexerMode::Default;
-                return Ok(());
-            } else {
-                // Include the newline in our consumption
-                final_pos = line_end + 1;
-            }
-        }
-        
-        // Advance cursor to the final position
-        while self.cursor.pos() < final_pos && !self.cursor.eof() {
-            self.cursor.advance(1);
-        }
-        
-        // Check for EOF
-        if final_pos >= bytes_len {
-            // EOF reached before finding matching ROF
-            self.add_token(PTokenKind::RawString);
-            self.mode = LexerMode::Default;
-        }
-        
+
         Ok(())
     }
 
@@ -842,22 +836,24 @@ mod test {
 
     #[test]
     fn test_for_rof_cursor_positioning_debug() {
-        // Simple FOR/ROF case that should produce: FOR, IDENT, NEWLINE, RAWSTRING, ROF, NEWLINE
+        // Simple FOR/ROF case that should produce: FOR, IDENT, NEWLINE, RAWSTRING, NEWLINE
         let input = "for i\nrof\n";
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
-        
+
         // Debug output to see exactly what we get
         println!("Input: {:?}", input);
-        println!("Expected: [For, Whitespace, Ident, Newline, RawString, Rof, Newline]");
+        println!("Expected: [For, Whitespace, Ident, Newline, RawString, Newline]");
         print!("Actual: [");
         for (i, token) in tokens.iter().enumerate() {
-            if i > 0 { print!(", "); }
+            if i > 0 {
+                print!(", ");
+            }
             print!("{:?}", token.kind);
         }
         println!("]");
-        
+
         // Show what each token actually contains
         for (i, token) in tokens.iter().enumerate() {
             let start = token.span.start as usize;
@@ -865,20 +861,23 @@ mod test {
             let content = &input[start..end];
             println!("Token {}: {:?} = '{}'", i, token.kind, content);
         }
-        
+
         // The key assertion: we should get a ROF token
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
         assert_eq!(rof_tokens.len(), 1, "Should have exactly one ROF token");
-        
+
         // Verify the complete expected sequence
         assert_eq!(tokens.len(), 7);
         assert_eq!(tokens[0].kind, PTokenKind::For);
         assert_eq!(tokens[1].kind, PTokenKind::Whitespace); // space between 'for' and 'i'
-        assert_eq!(tokens[2].kind, PTokenKind::Ident);      // 'i'
-        assert_eq!(tokens[3].kind, PTokenKind::Newline);    // '\n' after 'i'
-        assert_eq!(tokens[4].kind, PTokenKind::RawString);  // empty body
-        assert_eq!(tokens[5].kind, PTokenKind::Rof);        // 'rof' - THIS IS THE BUG
-        assert_eq!(tokens[6].kind, PTokenKind::Newline);    // final '\n'
+        assert_eq!(tokens[2].kind, PTokenKind::Ident); // 'i'
+        assert_eq!(tokens[3].kind, PTokenKind::Newline); // '\n' after 'i'
+        assert_eq!(tokens[4].kind, PTokenKind::RawString); // empty body
+        assert_eq!(tokens[5].kind, PTokenKind::Rof); // 'rof' - THIS IS THE BUG
+        assert_eq!(tokens[6].kind, PTokenKind::Newline); // final '\n'
     }
 
     #[test]
@@ -888,7 +887,7 @@ mod test {
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
-        
+
         assert_eq!(tokens.len(), 2);
         assert_eq!(tokens[0].kind, PTokenKind::Rof);
         assert_eq!(tokens[1].kind, PTokenKind::Newline);
@@ -901,7 +900,7 @@ mod test {
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
-        
+
         println!("Full input: {:?}", input);
         println!("All tokens:");
         for (i, token) in tokens.iter().enumerate() {
@@ -910,9 +909,11 @@ mod test {
             let content = &input[start..end];
             println!("  Token {}: {:?} = {:?}", i, token.kind, content);
         }
-        
+
         // Find all ROF tokens
-        let rof_tokens: Vec<_> = tokens.iter().enumerate()
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .enumerate()
             .filter(|(_, t)| t.kind == PTokenKind::Rof)
             .collect();
         println!("ROF tokens found: {}", rof_tokens.len());
@@ -922,7 +923,7 @@ mod test {
             let content = &input[start..end];
             println!("  ROF token at index {}: {:?}", i, content);
         }
-        
+
         // Check if we have the expected ROF token
         assert!(rof_tokens.len() > 0, "Should find at least one ROF token");
     }
@@ -933,18 +934,31 @@ mod test {
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
-        
+
         // Should have: FOR, ..., NEWLINE, RAWSTRING, NEWLINE, ROF, NEWLINE
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
         assert_eq!(rof_tokens.len(), 1, "Should have exactly one ROF token");
-        
-        let raw_string_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::RawString).collect();
-        assert_eq!(raw_string_tokens.len(), 1, "Should have exactly one RawString token");
-        
+
+        let raw_string_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::RawString)
+            .collect();
+        assert_eq!(
+            raw_string_tokens.len(),
+            1,
+            "Should have exactly one RawString token"
+        );
+
         // Check that RawString contains the body content
         let raw_string = &raw_string_tokens[0];
         let content = &input[raw_string.span.start as usize..raw_string.span.end() as usize];
-        assert!(content.contains("body content here"), "RawString should contain body content");
+        assert!(
+            content.contains("body content here"),
+            "RawString should contain body content"
+        );
     }
 
     #[test]
@@ -953,13 +967,23 @@ mod test {
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
-        
+
         // Should have two FOR tokens but only one ROF (the inner ROF is part of RawString)
-        let for_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::For).collect();
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
-        
+        let for_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::For)
+            .collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
+
         assert_eq!(for_tokens.len(), 1, "Should have one FOR token (outer)");
-        assert_eq!(rof_tokens.len(), 1, "Should have one ROF token (outer closing)");
+        assert_eq!(
+            rof_tokens.len(),
+            1,
+            "Should have one ROF token (outer closing)"
+        );
     }
 
     #[test]
@@ -968,8 +992,11 @@ mod test {
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
-        
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
         assert_eq!(rof_tokens.len(), 1, "Should detect ROF even with comment");
     }
 
@@ -979,8 +1006,15 @@ mod test {
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
-        
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
-        assert_eq!(rof_tokens.len(), 1, "Should detect ROF with leading/trailing whitespace");
+
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
+        assert_eq!(
+            rof_tokens.len(),
+            1,
+            "Should detect ROF with leading/trailing whitespace"
+        );
     }
 }

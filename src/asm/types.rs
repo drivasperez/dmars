@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub start: u32,
     pub length: u32,
@@ -37,6 +37,12 @@ impl Span {
             }
         }
         LineInfo { line, column }
+    }
+
+    pub fn union(&self, other: &Span) -> Span {
+        let start = self.start().min(other.start());
+        let end = self.end().max(other.end());
+        Span::new(start, end - start)
     }
 }
 
