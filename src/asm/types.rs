@@ -51,3 +51,13 @@ pub struct LineInfo {
     line: u32,
     column: u32,
 }
+
+impl LineInfo {
+    pub fn line(&self) -> u32 {
+        self.line
+    }
+    
+    pub fn column(&self) -> u32 {
+        self.column
+    }
+}

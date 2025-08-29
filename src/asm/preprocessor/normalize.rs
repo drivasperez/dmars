@@ -1,6 +1,8 @@
 //! Normalize the input code by removing comments and whitespace.
 use std::ops::Range;
 
+// TODO: This module allocates a lot of vecs in places where it is not strictly necessary.
+
 use crate::asm::{
     preprocessor::{
         error::PreprocessorResult,
@@ -11,6 +13,14 @@ use crate::asm::{
 
 pub struct TokenBuf {
     pub tokens: Vec<PToken>,
+}
+
+#[derive(Default)]
+struct TokenCounts {
+    equ: u16,
+    for_count: u16,
+    rof: u16,
+    opcode: u16,
 }
 
 impl TokenBuf {
@@ -44,6 +54,49 @@ pub struct PLine {
     pub equ_count: u16,
     pub for_count: u16,
     pub rof_count: u16,
+}
+
+impl PLine {
+    /// Display the line with line/column information from source text
+    pub fn display_with_location(&self, source: &str) -> String {
+        let line_info = self.span.beginning(source);
+        let mut result = format!("{} @{}:{}", self.kind, line_info.line(), line_info.column());
+
+        if self.sem_start < self.sem_end {
+            result.push_str(&format!(" [{}..{}]", self.sem_start, self.sem_end));
+        } else {
+            result.push_str(" [empty]");
+        }
+
+        let mut parts = Vec::new();
+        if self.starts_with_label {
+            parts.push("labels".to_string());
+        }
+        if let Some(pos) = self.first_comment_rel {
+            parts.push(format!("comment@{}", pos));
+        }
+        if let Some(pos) = self.first_opcode_rel {
+            parts.push(format!("opcode@{}", pos));
+        }
+        if self.opcode_count > 0 {
+            parts.push(format!("op:{}", self.opcode_count));
+        }
+        if self.equ_count > 0 {
+            parts.push(format!("equ:{}", self.equ_count));
+        }
+        if self.for_count > 0 {
+            parts.push(format!("for:{}", self.for_count));
+        }
+        if self.rof_count > 0 {
+            parts.push(format!("rof:{}", self.rof_count));
+        }
+
+        if !parts.is_empty() {
+            result.push_str(&format!(" ({})", parts.join(", ")));
+        }
+
+        result
+    }
 }
 
 impl std::fmt::Display for PLine {
@@ -143,31 +196,27 @@ impl NormalizedWarriorFile {
     fn normalize(&mut self) -> PreprocessorResult<()> {
         let mut i = 0;
         let mut line_start = 0;
+        let mut last_was_for = false;
 
         while i < self.buf.len() {
             let token = &self.buf.tokens[i];
             if token.kind == PTokenKind::Newline {
                 if line_start < i {
-                    let line = self.build_line(&self.buf.tokens[line_start..i], line_start..i);
-                    let is_for_directive = line.kind == LineKind::DirectiveFor;
-                    self.lines.push(line);
+                    let line_tokens = &self.buf.tokens[line_start..i];
 
-                    if is_for_directive {
-                        // The line after a FOR directive is the RawString body, which we skip.
-                        // First, advance past the FOR line's newline.
-                        i += 1;
-                        line_start = i;
+                    // Check if this line is a standalone RawString (FOR/ROF body content)
+                    let is_standalone_rawstring =
+                        self.is_standalone_for_rof_rawstring(line_tokens, last_was_for);
 
-                        // Now, find the newline of the RawString line.
-                        while i < self.buf.len() && self.buf.tokens[i].kind != PTokenKind::Newline {
-                            i += 1;
-                        }
-                        // We are now at the newline of the RawString line.
-                        // The loop will naturally advance past it.
-                        line_start = i + 1;
+                    if !is_standalone_rawstring {
+                        let line = self.build_line(line_tokens, line_start..i);
+                        // Track if this line contains a FOR token
+                        last_was_for = line_tokens.iter().any(|t| t.kind == PTokenKind::For);
+                        self.lines.push(line);
                     }
                 } else {
                     self.lines.push(self.build_empty_line(i));
+                    last_was_for = false;
                 }
                 i += 1;
                 line_start = i;
@@ -178,8 +227,14 @@ impl NormalizedWarriorFile {
         }
 
         if line_start < self.buf.len() {
-            self.lines
-                .push(self.build_line(&self.buf.tokens[line_start..], line_start..self.buf.len()));
+            let line_tokens = &self.buf.tokens[line_start..];
+            let is_standalone_rawstring =
+                self.is_standalone_for_rof_rawstring(line_tokens, last_was_for);
+
+            if !is_standalone_rawstring {
+                self.lines
+                    .push(self.build_line(line_tokens, line_start..self.buf.len()));
+            }
         }
 
         self.lines.shrink_to_fit();
@@ -188,85 +243,26 @@ impl NormalizedWarriorFile {
     }
 
     fn build_line(&self, tokens: &[PToken], range: Range<usize>) -> PLine {
-        let mut first_comment_rel: Option<u16> = None;
-        let mut equ_count = 0_u16;
-        let mut for_count = 0_u16;
-        let mut rof_count = 0_u16;
-        let mut opcode_count = 0_u16;
+        // Phase 1: Calculate semantic bounds
+        let (sem_start, sem_end, first_comment_rel) = self.calculate_semantic_bounds(tokens);
 
-        let mut sem_start = 0usize;
-        let mut sem_end = range.end - range.start;
+        // Phase 2: Analyze semantic content
+        let semantic_tokens = &tokens[sem_start..sem_end];
+        let (starts_with_label, first_non_label_idx) = self.analyze_labels(semantic_tokens);
+        let token_counts = self.count_tokens(semantic_tokens);
 
-        for (i_rel, t) in tokens.iter().enumerate() {
-            let k = t.kind;
-            if is_comment(k) && first_comment_rel.is_none() {
-                first_comment_rel = Some(i_rel as u16);
-                sem_end = i_rel;
-                break;
-            }
-        }
-
-        // Skip leading whitespace
-        while sem_start < sem_end && is_whitespace(tokens[sem_start].kind) {
-            sem_start += 1;
-        }
-
-        // Skip trailing whitespace
-        while sem_end > sem_start && is_whitespace(tokens[sem_end - 1].kind) {
-            sem_end -= 1;
-        }
-
-        let sem_empty = sem_start >= sem_end;
-
-        let span = if !sem_empty {
-            let first = &tokens[sem_start];
-            let mut s = first.span;
-            for t in &tokens[sem_start..sem_end] {
-                s = s.union(&t.span);
-            }
-            s
-        } else if !tokens.is_empty() {
-            let t = &tokens[0];
-            Span {
-                start: t.span.start,
-                length: 0,
-            }
+        // Phase 3: Classify line type
+        let line_kind = if semantic_tokens.is_empty() {
+            LineKind::Empty
         } else {
-            Span {
-                start: 0,
-                length: 0,
-            }
+            self.classify_line_type(semantic_tokens, first_non_label_idx)
         };
 
-        let mut line_kind = LineKind::Empty;
-        let mut first_opcode_rel: Option<u16> = None;
-        let mut starts_with_label = false;
+        // Calculate span
+        let span = self.calculate_span(tokens, sem_start, sem_end);
 
-        if !sem_empty {
-            for (i_rel, t) in tokens[sem_start..sem_end].iter().enumerate() {
-                match t.kind {
-                    PTokenKind::Equ => equ_count += 1,
-                    PTokenKind::For => for_count += 1,
-                    PTokenKind::Rof => rof_count += 1,
-                    PTokenKind::Opcode => {
-                        opcode_count += 1;
-                        if first_opcode_rel.is_none() {
-                            first_opcode_rel = Some((sem_start + i_rel) as u16)
-                        }
-                    }
-                    _ => {}
-                }
-            }
-
-            let (line_starts_with_label, kind) = first_non_label(tokens, 0..tokens.len());
-            starts_with_label = line_starts_with_label;
-            line_kind = match kind {
-                Some(PTokenKind::For) => LineKind::DirectiveFor,
-                Some(PTokenKind::Rof) => LineKind::DirectiveRof,
-                Some(PTokenKind::Equ) => LineKind::DirectiveEqu,
-                _ => LineKind::CodeLike,
-            }
-        }
+        // Find first opcode position (relative to line start)
+        let first_opcode_rel = self.find_first_opcode_position(tokens, sem_start, sem_end);
 
         PLine {
             range,
@@ -277,11 +273,149 @@ impl NormalizedWarriorFile {
             first_comment_rel,
             first_opcode_rel,
             starts_with_label,
-            equ_count,
-            for_count,
-            rof_count,
-            opcode_count,
+            equ_count: token_counts.equ,
+            for_count: token_counts.for_count,
+            rof_count: token_counts.rof,
+            opcode_count: token_counts.opcode,
         }
+    }
+
+    fn calculate_semantic_bounds(&self, tokens: &[PToken]) -> (usize, usize, Option<u16>) {
+        // Find first comment (terminates semantic content)
+        let mut first_comment_rel = None;
+        let mut sem_end = tokens.len();
+
+        for (i, token) in tokens.iter().enumerate() {
+            if is_comment(token.kind) {
+                first_comment_rel = Some(i as u16);
+                sem_end = i;
+                break;
+            }
+        }
+
+        // Skip leading whitespace
+        let mut sem_start = 0;
+        while sem_start < sem_end && is_whitespace(tokens[sem_start].kind) {
+            sem_start += 1;
+        }
+
+        // Skip trailing whitespace (before comment)
+        while sem_end > sem_start && is_whitespace(tokens[sem_end - 1].kind) {
+            sem_end -= 1;
+        }
+
+        (sem_start, sem_end, first_comment_rel)
+    }
+
+    fn analyze_labels(&self, semantic_tokens: &[PToken]) -> (bool, usize) {
+        // Use the same logic as the original first_non_label function
+        // Skip whitespace and RawString like the original did
+        let mut has_labels = false;
+        let mut first_non_label_idx = None;
+
+        for (i, token) in semantic_tokens.iter().enumerate() {
+            if matches!(token.kind, PTokenKind::Ident | PTokenKind::Comma) {
+                has_labels = true;
+            } else if !matches!(token.kind, PTokenKind::Whitespace | PTokenKind::RawString) {
+                // Found first significant non-label token (skip whitespace and rawstring like original)
+                first_non_label_idx = Some(i);
+                break;
+            }
+        }
+
+        (
+            has_labels,
+            first_non_label_idx.unwrap_or(semantic_tokens.len()),
+        )
+    }
+
+    fn count_tokens(&self, semantic_tokens: &[PToken]) -> TokenCounts {
+        let mut counts = TokenCounts::default();
+
+        for token in semantic_tokens {
+            match token.kind {
+                PTokenKind::Equ => counts.equ += 1,
+                PTokenKind::For => counts.for_count += 1,
+                PTokenKind::Rof => counts.rof += 1,
+                PTokenKind::Opcode => counts.opcode += 1,
+                _ => {}
+            }
+        }
+
+        counts
+    }
+
+    fn classify_line_type(
+        &self,
+        semantic_tokens: &[PToken],
+        first_non_label_idx: usize,
+    ) -> LineKind {
+        // Look at the first significant token after labels
+        for token in &semantic_tokens[first_non_label_idx..] {
+            match token.kind {
+                PTokenKind::For => return LineKind::DirectiveFor,
+                PTokenKind::Rof => return LineKind::DirectiveRof,
+                PTokenKind::Equ => return LineKind::DirectiveEqu,
+                PTokenKind::Whitespace => continue, // Skip whitespace
+                _ => return LineKind::CodeLike,
+            }
+        }
+
+        LineKind::CodeLike
+    }
+
+    fn calculate_span(&self, tokens: &[PToken], sem_start: usize, sem_end: usize) -> Span {
+        if sem_start < sem_end {
+            let first = &tokens[sem_start];
+            let mut span = first.span;
+            for token in &tokens[sem_start..sem_end] {
+                span = span.union(&token.span);
+            }
+            span
+        } else if !tokens.is_empty() {
+            let token = &tokens[0];
+            Span {
+                start: token.span.start,
+                length: 0,
+            }
+        } else {
+            Span {
+                start: 0,
+                length: 0,
+            }
+        }
+    }
+
+    fn find_first_opcode_position(
+        &self,
+        tokens: &[PToken],
+        sem_start: usize,
+        sem_end: usize,
+    ) -> Option<u16> {
+        for (i, token) in tokens[sem_start..sem_end].iter().enumerate() {
+            if token.kind == PTokenKind::Opcode {
+                return Some((sem_start + i) as u16);
+            }
+        }
+        None
+    }
+
+    /// Check if a line consists only of a standalone RawString token (FOR/ROF body content)
+    /// that should be omitted from normalize output
+    fn is_standalone_for_rof_rawstring(&self, tokens: &[PToken], last_was_for: bool) -> bool {
+        // Skip whitespace and comments to find semantic tokens
+        let semantic_tokens: Vec<&PToken> = tokens
+            .iter()
+            .filter(|t| !matches!(t.kind, PTokenKind::Whitespace | PTokenKind::Comment))
+            .collect();
+
+        // If there's exactly one semantic token and it's a RawString, it might be FOR/ROF body
+        if semantic_tokens.len() == 1 && semantic_tokens[0].kind == PTokenKind::RawString {
+            // Additional heuristic: if the previous line was a FOR, this RawString is likely the body
+            return last_was_for;
+        }
+
+        false
     }
 
     fn build_empty_line(&self, start: usize) -> PLine {
@@ -313,21 +447,6 @@ fn is_whitespace(k: PTokenKind) -> bool {
 #[inline]
 fn is_comment(k: PTokenKind) -> bool {
     matches!(k, PTokenKind::Comment)
-}
-
-fn first_non_label(tokens: &[PToken], range: Range<usize>) -> (bool, Option<PTokenKind>) {
-    let mut line_starts_with_labels = false;
-    let mut first_none_label = None;
-    for t in &tokens[range] {
-        if matches!(t.kind, PTokenKind::Ident | PTokenKind::Comma) {
-            line_starts_with_labels = true;
-        } else if !matches!(t.kind, PTokenKind::Whitespace | PTokenKind::RawString) {
-            // Skip whitespace, find first significant token
-            first_none_label = Some(t.kind);
-            break;
-        }
-    }
-    (line_starts_with_labels, first_none_label)
 }
 
 #[cfg(test)]
@@ -546,7 +665,7 @@ mod test {
         let result = normalize_input(input);
         let lines = result.lines();
 
-        assert_eq!(lines.len(), 5);
+        assert_eq!(lines.len(), 6); // Now 6 lines - RawString body is omitted
 
         // Line 1: labeled code
         assert_eq!(lines[0].kind, LineKind::CodeLike);
@@ -565,6 +684,39 @@ mod test {
 
         // Line 5: FOR
         assert_eq!(lines[4].kind, LineKind::DirectiveFor);
+
+        // Line 6: ROF (RawString body was omitted)
+        assert_eq!(lines[5].kind, LineKind::DirectiveRof);
+    }
+
+    #[test]
+    fn test_display_with_location() {
+        let input = "line1 mov 1, 2\n; comment line\nlabel2 equ 42\n\nfor i\nrof\n";
+        let result = normalize_input(input);
+        let lines = result.lines();
+
+        // Test line/column information
+        let line0_with_location = lines[0].display_with_location(input);
+        let line2_with_location = lines[2].display_with_location(input);
+        let line4_with_location = lines[4].display_with_location(input);
+        let line5_with_location = lines[5].display_with_location(input);
+
+        println!("Line 0: {}", line0_with_location);
+        println!("Line 2: {}", line2_with_location);
+        println!("Line 4: {}", line4_with_location);
+        println!("Line 5: {}", line5_with_location);
+
+        assert!(line0_with_location.contains("@1:1")); // First line, first column
+        assert!(line2_with_location.contains("@3:1")); // Third line, first column
+        assert!(line4_with_location.contains("@5:1")); // Fifth line, first column (FOR)
+        assert!(line5_with_location.contains("@6:1")); // Sixth line, first column (ROF)
+
+        // Test that all the original display information is still there
+        assert!(line0_with_location.contains("Code"));
+        assert!(line0_with_location.contains("labels"));
+        assert!(line2_with_location.contains("EQU"));
+        assert!(line4_with_location.contains("FOR"));
+        assert!(line5_with_location.contains("ROF"));
     }
 
     // Snapshot tests for warrior files
@@ -575,11 +727,12 @@ mod test {
 
                 #[test]
                 fn normalize_snapshot() {
-                    let normalized = normalize_warrior(stringify!($name));
+                    let content = load_warrior(stringify!($name));
+                    let normalized = normalize_input(&content);
                     let lines: Vec<String> = normalized
                         .lines()
                         .iter()
-                        .map(|line| format!("{}", line))
+                        .map(|line| line.display_with_location(&content))
                         .collect();
                     insta::assert_debug_snapshot!(lines);
                 }
