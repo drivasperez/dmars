@@ -39,8 +39,7 @@ pub struct PLine {
     /// Source code span of underlying tokens
     pub span: Span,
     pub kind: LineKind,
-    /// When does the line start (trimmed of whitespace+comments).
-    pub sem_start: u16,
+    /// When does the line end (trimmed of whitespace+comments).
     pub sem_end: u16,
 
     // Positions of first comment and opcode tokens (relative to line start)
@@ -65,8 +64,8 @@ impl PLine {
         let line_info = self.span.beginning(source);
         let mut result = format!("{} @{}:{}", self.kind, line_info.line(), line_info.column());
 
-        if self.sem_start < self.sem_end {
-            result.push_str(&format!(" [{}..{}]", self.sem_start, self.sem_end));
+        if self.sem_end > 0 {
+            result.push_str(&format!(" [0..{}]", self.sem_end));
         } else {
             result.push_str(" [empty]");
         }
@@ -106,8 +105,8 @@ impl std::fmt::Display for PLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.kind)?;
 
-        if self.sem_start < self.sem_end {
-            write!(f, " [{}..{}]", self.sem_start, self.sem_end)?;
+        if self.sem_end > 0 {
+            write!(f, " [0..{}]", self.sem_end)?;
         } else {
             write!(f, " [empty]")?;
         }
@@ -253,10 +252,10 @@ impl NormalizedWarriorFile {
 
     fn build_line(&self, tokens: &[PToken], range: Range<usize>) -> PLine {
         // Phase 1: Calculate semantic bounds
-        let (sem_start, sem_end, first_comment_rel) = self.calculate_semantic_bounds(tokens);
+        let (sem_end, first_comment_rel) = self.calculate_semantic_bounds(tokens);
 
         // Phase 2: Analyze semantic content
-        let semantic_tokens = &tokens[sem_start..sem_end];
+        let semantic_tokens = &tokens[..sem_end];
         let (starts_with_label, first_non_label_idx) = self.analyze_labels(semantic_tokens);
         let token_counts = self.count_tokens(semantic_tokens);
 
@@ -268,16 +267,15 @@ impl NormalizedWarriorFile {
         };
 
         // Calculate span
-        let span = self.calculate_span(tokens, sem_start, sem_end);
+        let span = self.calculate_span(tokens, sem_end);
 
         // Find first opcode position (relative to line start)
-        let first_opcode_rel = self.find_first_opcode_position(tokens, sem_start, sem_end);
+        let first_opcode_rel = self.find_first_opcode_position(tokens, sem_end);
 
         PLine {
             range,
             span,
             kind: line_kind,
-            sem_start: sem_start as u16,
             sem_end: sem_end as u16,
             first_comment_rel,
             first_opcode_rel,
@@ -290,7 +288,7 @@ impl NormalizedWarriorFile {
         }
     }
 
-    fn calculate_semantic_bounds(&self, tokens: &[PToken]) -> (usize, usize, Option<u16>) {
+    fn calculate_semantic_bounds(&self, tokens: &[PToken]) -> (usize, Option<u16>) {
         // Find first comment (terminates semantic content)
         let mut first_comment_rel = None;
         let mut sem_end = tokens.len();
@@ -303,18 +301,7 @@ impl NormalizedWarriorFile {
             }
         }
 
-        // Skip leading whitespace
-        let mut sem_start = 0;
-        while sem_start < sem_end && is_whitespace(tokens[sem_start].kind) {
-            sem_start += 1;
-        }
-
-        // Skip trailing whitespace (before comment)
-        while sem_end > sem_start && is_whitespace(tokens[sem_end - 1].kind) {
-            sem_end -= 1;
-        }
-
-        (sem_start, sem_end, first_comment_rel)
+        (sem_end, first_comment_rel)
     }
 
     fn analyze_labels(&self, semantic_tokens: &[PToken]) -> (bool, usize) {
@@ -326,8 +313,8 @@ impl NormalizedWarriorFile {
         for (i, token) in semantic_tokens.iter().enumerate() {
             if matches!(token.kind, PTokenKind::Ident | PTokenKind::Comma) {
                 has_labels = true;
-            } else if !matches!(token.kind, PTokenKind::Whitespace | PTokenKind::RawString) {
-                // Found first significant non-label token (skip whitespace and rawstring like original)
+            } else if !matches!(token.kind, PTokenKind::RawString) {
+                // Found first significant non-label token (skip rawstring like original)
                 first_non_label_idx = Some(i);
                 break;
             }
@@ -366,7 +353,6 @@ impl NormalizedWarriorFile {
                 PTokenKind::For => return LineKind::DirectiveFor,
                 PTokenKind::Rof => return LineKind::DirectiveRof,
                 PTokenKind::Equ => return LineKind::DirectiveEqu,
-                PTokenKind::Whitespace => continue, // Skip whitespace
                 _ => return LineKind::CodeLike,
             }
         }
@@ -374,11 +360,11 @@ impl NormalizedWarriorFile {
         LineKind::CodeLike
     }
 
-    fn calculate_span(&self, tokens: &[PToken], sem_start: usize, sem_end: usize) -> Span {
-        if sem_start < sem_end {
-            let first = &tokens[sem_start];
+    fn calculate_span(&self, tokens: &[PToken], sem_end: usize) -> Span {
+        if sem_end > 0 {
+            let first = &tokens[0];
             let mut span = first.span;
-            for token in &tokens[sem_start..sem_end] {
+            for token in &tokens[..sem_end] {
                 span = span.union(&token.span);
             }
             span
@@ -396,15 +382,10 @@ impl NormalizedWarriorFile {
         }
     }
 
-    fn find_first_opcode_position(
-        &self,
-        tokens: &[PToken],
-        sem_start: usize,
-        sem_end: usize,
-    ) -> Option<u16> {
-        for (i, token) in tokens[sem_start..sem_end].iter().enumerate() {
+    fn find_first_opcode_position(&self, tokens: &[PToken], sem_end: usize) -> Option<u16> {
+        for (i, token) in tokens[..sem_end].iter().enumerate() {
             if token.kind == PTokenKind::Opcode {
-                return Some((sem_start + i) as u16);
+                return Some((i) as u16);
             }
         }
         None
@@ -416,7 +397,7 @@ impl NormalizedWarriorFile {
         // Skip whitespace and comments to find semantic tokens
         let semantic_tokens: Vec<&PToken> = tokens
             .iter()
-            .filter(|t| !matches!(t.kind, PTokenKind::Whitespace | PTokenKind::Comment))
+            .filter(|t| !matches!(t.kind, PTokenKind::Comment))
             .collect();
 
         // If there's exactly one semantic token and it's a RawString, it might be FOR/ROF body
@@ -432,12 +413,11 @@ impl NormalizedWarriorFile {
         let span = self.buf.tokens[start]
             .span
             .union(&self.buf.tokens[start].span);
-        
+
         PLine {
             range: start..start + 1,
             span,
             kind: LineKind::Empty,
-            sem_start: 0,
             sem_end: 0,
             first_comment_rel: None,
             first_opcode_rel: None,
@@ -449,11 +429,6 @@ impl NormalizedWarriorFile {
             line_break: None, // Will be set by caller
         }
     }
-}
-
-#[inline]
-fn is_whitespace(k: PTokenKind) -> bool {
-    matches!(k, PTokenKind::Whitespace)
 }
 
 #[inline]
@@ -496,7 +471,6 @@ mod test {
         let lines = result.lines();
         assert_eq!(lines.len(), 1);
         assert!(matches!(lines[0].kind, LineKind::Empty));
-        assert_eq!(lines[0].sem_start, 0);
         assert_eq!(lines[0].sem_end, 0);
 
         // Only whitespace
@@ -521,15 +495,13 @@ mod test {
 
         assert_eq!(lines.len(), 1);
         assert!(matches!(lines[0].kind, LineKind::CodeLike));
-        assert_eq!(lines[0].sem_start, 1); // Skips leading whitespace token
-        assert!(lines[0].sem_end > lines[0].sem_start);
+        assert!(lines[0].sem_end > 0);
 
         // Trailing whitespace
         let result = normalize_input("mov 1, 2  \t\n");
         let lines = result.lines();
         assert_eq!(lines.len(), 1);
         assert!(matches!(lines[0].kind, LineKind::CodeLike));
-        assert_eq!(lines[0].sem_start, 0);
         // sem_end should exclude trailing whitespace
         assert!(lines[0].sem_end < 9); // Less than position of trailing spaces
     }
@@ -544,24 +516,24 @@ mod test {
         assert_eq!(lines[0].first_comment_rel, Some(0));
 
         // Comment at end
-        let result = normalize_input("mov 1, 2 ; comment\n");
+        let source = "mov 1, 2 ; comment\n";
+        let result = normalize_input(source);
         let lines = result.lines();
         assert_eq!(lines.len(), 1);
         assert!(matches!(lines[0].kind, LineKind::CodeLike));
         assert!(lines[0].first_comment_rel.is_some());
         assert!(lines[0].opcode_count > 0);
-        assert_eq!(lines[0].span.start, 0);
-        assert_eq!(lines[0].span.length, 8);
+        insta::assert_snapshot!(source[lines[0].span.range()], @"mov 1, 2");
 
         // Double comment for some reason
-        let result = normalize_input("mov 1, 2 ;comment1 ; comment 2\n");
+        let source = "mov 1, 2 ;comment1 ; comment 2\n";
+        let result = normalize_input(source);
         let lines = result.lines();
         assert_eq!(lines.len(), 1);
         assert!(matches!(lines[0].kind, LineKind::CodeLike));
         assert!(lines[0].first_comment_rel.is_some());
         assert!(lines[0].opcode_count > 0);
-        assert_eq!(lines[0].span.start, 0);
-        assert_eq!(lines[0].span.length, 8);
+        insta::assert_snapshot!(source[lines[0].span.range()], @"mov 1, 2");
     }
 
     #[test]
@@ -659,11 +631,10 @@ mod test {
         assert_eq!(lines.len(), 1);
         let line = &lines[0];
 
-        // sem_start should skip leading whitespace
-        assert_eq!(line.sem_start, 1);
-
-        // sem_end should stop at comment
-        assert!(line.sem_end < line.first_comment_rel.unwrap());
+        // sem_end should stop at comment (not include it)
+        dbg!(line.sem_end);
+        dbg!(line.first_comment_rel.unwrap());
+        assert_eq!(line.sem_end, line.first_comment_rel.unwrap());
 
         // Should detect both label and opcode
         assert!(line.starts_with_label);

@@ -96,29 +96,16 @@ impl<'a> Parser<'a> {
     }
 
     fn peek(&self) -> Option<&PToken> {
-        let mut pos = self.position;
-        while pos < self.tokens.len() && self.tokens[pos].kind == PTokenKind::Whitespace {
-            pos += 1;
-        }
-        self.tokens.get(pos)
+        self.tokens.get(self.position)
     }
 
     fn advance(&mut self) -> Option<&PToken> {
-        self.skip_whitespace();
         if self.is_at_end() {
             None
         } else {
             let token = &self.tokens[self.position];
             self.position += 1;
             Some(token)
-        }
-    }
-
-    fn skip_whitespace(&mut self) {
-        while self.position < self.tokens.len()
-            && self.tokens[self.position].kind == PTokenKind::Whitespace
-        {
-            self.position += 1;
         }
     }
 
@@ -135,11 +122,7 @@ impl<'a> Parser<'a> {
 
     fn consume_remaining(&mut self) -> Vec<PToken> {
         // Filter out whitespace tokens from remaining tokens
-        let remaining: Vec<PToken> = self.tokens[self.position..]
-            .iter()
-            .filter(|t| t.kind != PTokenKind::Whitespace)
-            .cloned()
-            .collect();
+        let remaining: Vec<PToken> = self.tokens[self.position..].iter().cloned().collect();
         self.position = self.tokens.len();
         remaining
     }
@@ -277,8 +260,7 @@ fn parse_equ(sem: &[PToken], source: &str) -> BuildBlockResult<(String, PToken)>
 }
 
 fn sem_slice<'a>(tokens: &'a [PToken], line: &PLine) -> &'a [PToken] {
-    &tokens
-        [(line.range.start + line.sem_start as usize)..(line.range.start + line.sem_end as usize)]
+    &tokens[(line.range.start)..(line.range.start + line.sem_end as usize)]
 }
 
 #[cfg(test)]
@@ -377,11 +359,7 @@ mod tests {
         let (tokens, _) = tokenize_and_normalize(input);
 
         // Manually create semantic tokens (just the ones we care about)
-        let sem_tokens: Vec<_> = tokens
-            .iter()
-            .filter(|t| !matches!(t.kind, PTokenKind::Whitespace))
-            .cloned()
-            .collect();
+        let sem_tokens: Vec<_> = tokens.iter().cloned().collect();
 
         let result = parse_for_header(
             &sem_tokens,
@@ -399,11 +377,7 @@ mod tests {
         let input = "for 5";
         let (tokens, _) = tokenize_and_normalize(input);
 
-        let sem_tokens: Vec<_> = tokens
-            .iter()
-            .filter(|t| !matches!(t.kind, PTokenKind::Whitespace))
-            .cloned()
-            .collect();
+        let sem_tokens: Vec<_> = tokens.iter().cloned().collect();
 
         let result = parse_for_header(
             &sem_tokens,

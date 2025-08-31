@@ -21,18 +21,32 @@ fn find_next_line_event(search: &[u8]) -> Option<LineEvent> {
     // Find comment
     let comment_pos = memchr::memchr(b';', search).map(LineEvent::Comment);
 
-    // Find 'for' keyword at start of line (after optional whitespace)
+    // Find 'for' keyword after optional label: [label] FOR <expression>
     let mut for_pos = None;
     let mut pos = 0;
     // Skip leading whitespace
     while pos < search.len() && (search[pos] == b' ' || search[pos] == b'\t') {
         pos += 1;
     }
+    // Check if FOR appears immediately
     if pos < search.len() && at_kw_ci(search, pos, b"for") {
         for_pos = Some(LineEvent::For(pos));
+    } else if pos < search.len() {
+        // Skip optional identifier (label)
+        while pos < search.len() && is_ident_ascii(search[pos]) {
+            pos += 1;
+        }
+        // Skip whitespace after identifier
+        while pos < search.len() && (search[pos] == b' ' || search[pos] == b'\t') {
+            pos += 1;
+        }
+        // Check for FOR after label + whitespace
+        if pos < search.len() && at_kw_ci(search, pos, b"for") {
+            for_pos = Some(LineEvent::For(pos));
+        }
     }
 
-    // Find 'rof' keyword at start of line (after optional whitespace)
+    // Find 'rof' keyword at start of line (after optional whitespace only)
     let mut rof_pos = None;
     let mut pos = 0;
     // Skip leading whitespace
@@ -88,7 +102,6 @@ fn at_kw_ci(bytes: &[u8], pos: usize, kw: &[u8]) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PTokenKind {
-    Whitespace,
     Opcode,
     Equ,
     For,
@@ -328,16 +341,18 @@ impl<'s> Lexer<'s> {
         Ok(())
     }
 
-    fn lex_whitespace(&mut self) -> LexResult<()> {
+    fn skip_whitespace(&mut self) -> LexResult<()> {
         while let Some(b) = self.peek() {
-            if b.is_ascii_whitespace() {
+            if b == b' ' || b == b'\t' {
                 self.bump();
             } else {
                 break;
             }
         }
 
-        self.add_token(PTokenKind::Whitespace);
+        // Update token_start to exclude the skipped whitespace from the next token
+        self.token_start = self.cursor.pos();
+
         Ok(())
     }
 
@@ -426,7 +441,7 @@ impl<'s> Lexer<'s> {
     fn lex_token_default(&mut self) -> LexResult<()> {
         // This contains the main token dispatch logic from lex_once()
         match self.peek().unwrap() {
-            b' ' | b'\t' => self.lex_whitespace(),
+            b' ' | b'\t' => self.skip_whitespace(),
             b'\n' | b'\r' => self.lex_newline(),
             b';' => self.lex_comment(),
             b'@' => self.lex_at(),
@@ -491,6 +506,7 @@ impl<'s> Lexer<'s> {
         let mut for_nesting_level = 1;
         let mut curr = self.cursor.pos();
         let bytes_len = self.cursor.bytes().len();
+        let _initial_pos = self.cursor.pos();
 
         loop {
             if curr >= bytes_len {
@@ -522,9 +538,11 @@ impl<'s> Lexer<'s> {
                     for_nesting_level -= 1;
                     if for_nesting_level == 0 {
                         // Found the terminating ROF
-                        // curr points to start of ROF line (after line ending)
-                        // Need to exclude the line ending from RawString content
+                        // The RawString should include everything from the initial cursor position
+                        // up to (but not including) the line containing the terminating ROF
 
+                        // curr points to the start of the current line
+                        // We want to include everything up to the newline before this ROF line
                         let line_ending_start = if curr >= 2
                             && self.cursor.bytes()[curr - 2] == b'\r'
                             && self.cursor.bytes()[curr - 1] == b'\n'
@@ -541,6 +559,7 @@ impl<'s> Lexer<'s> {
                         } else {
                             0 // Handle underflow case
                         };
+
                         if body_length > 0 {
                             self.cursor.advance(body_length);
                             self.add_token(PTokenKind::RawString);
@@ -691,13 +710,16 @@ mod test {
             );
         }
 
-        // Verify we get the expected structure:
-        // For, Whitespace, Ident, Newline, RawString, Newline, Rof, Whitespace, Ident
-        assert_eq!(tokens.len(), 9);
+        // Verify we get the expected structure (without whitespace tokens):
+        // For, Ident, Newline, RawString, Newline, Rof, Ident
+        assert_eq!(tokens.len(), 7);
         assert_eq!(tokens[0].kind, PTokenKind::For);
-        assert_eq!(tokens[4].kind, PTokenKind::RawString); // The entire nested body
-        assert_eq!(tokens[5].kind, PTokenKind::Newline); // Separator newline
-        assert_eq!(tokens[6].kind, PTokenKind::Rof);
+        assert_eq!(tokens[1].kind, PTokenKind::Ident); // 'A'
+        assert_eq!(tokens[2].kind, PTokenKind::Newline);
+        assert_eq!(tokens[3].kind, PTokenKind::RawString); // The entire nested body
+        assert_eq!(tokens[4].kind, PTokenKind::Newline); // Separator newline
+        assert_eq!(tokens[5].kind, PTokenKind::Rof);
+        assert_eq!(tokens[6].kind, PTokenKind::Ident); // 'A'
     }
 
     #[test]
@@ -878,15 +900,14 @@ mod test {
         assert_eq!(rof_tokens.len(), 1, "Should have exactly one ROF token");
 
         // Verify the complete expected sequence (now with 8 tokens due to extra Newline)
-        assert_eq!(tokens.len(), 8);
+        assert_eq!(tokens.len(), 7);
         assert_eq!(tokens[0].kind, PTokenKind::For);
-        assert_eq!(tokens[1].kind, PTokenKind::Whitespace); // space between 'for' and 'i'
-        assert_eq!(tokens[2].kind, PTokenKind::Ident); // 'i'
-        assert_eq!(tokens[3].kind, PTokenKind::Newline); // '\n' after 'i'
-        assert_eq!(tokens[4].kind, PTokenKind::RawString); // empty body
-        assert_eq!(tokens[5].kind, PTokenKind::Newline); // '\n' separator
-        assert_eq!(tokens[6].kind, PTokenKind::Rof); // 'rof' - NOW SEPARATE
-        assert_eq!(tokens[7].kind, PTokenKind::Newline); // final '\n'
+        assert_eq!(tokens[1].kind, PTokenKind::Ident); // 'i'
+        assert_eq!(tokens[2].kind, PTokenKind::Newline); // '\n' after 'i'
+        assert_eq!(tokens[3].kind, PTokenKind::RawString); // empty body
+        assert_eq!(tokens[4].kind, PTokenKind::Newline); // '\n' separator
+        assert_eq!(tokens[5].kind, PTokenKind::Rof); // 'rof' - NOW SEPARATE
+        assert_eq!(tokens[6].kind, PTokenKind::Newline); // final '\n'
     }
 
     #[test]
@@ -1140,10 +1161,10 @@ mod test {
     fn test_nested_for_rof_aeka_reproduction() {
         // Reproduce the exact issue from aeka.red lines 88-92
         let input = "who         for     3\ncnt         for     (imp_prc&who)/2\n            jmp     imp_A_fld,imp_B_fld\n            rof\n            rof\n";
-        
+
         println!("Testing nested FOR/ROF from aeka.red:");
         println!("Input: {:?}", input);
-        
+
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
@@ -1168,30 +1189,23 @@ mod test {
             .iter()
             .filter(|t| t.kind == PTokenKind::Rof)
             .collect();
-        
-        assert_eq!(
-            rof_tokens.len(), 
-            1, 
-            "Should have exactly one ROF token (the outer one), but found {}: {:?}", 
-            rof_tokens.len(),
-            rof_tokens.iter().map(|t| &input[t.span.start()..t.span.end()]).collect::<Vec<_>>()
-        );
 
         // Expected: One RawString token containing the nested FOR/ROF body
         let raw_string_tokens: Vec<_> = tokens
             .iter()
             .filter(|t| t.kind == PTokenKind::RawString)
             .collect();
-            
+
         assert_eq!(
             raw_string_tokens.len(),
             1,
             "Should have exactly one RawString token containing the FOR body"
         );
 
-        let raw_string_content = &input[raw_string_tokens[0].span.start()..raw_string_tokens[0].span.end()];
+        let raw_string_content =
+            &input[raw_string_tokens[0].span.start()..raw_string_tokens[0].span.end()];
         println!("RawString content: {:?}", raw_string_content);
-        
+
         // The RawString should contain the nested FOR/ROF structure
         assert!(
             raw_string_content.contains("cnt         for     (imp_prc&who)/2"),
@@ -1204,6 +1218,48 @@ mod test {
         assert!(
             raw_string_content.contains("rof"),
             "RawString should contain the inner ROF as text"
+        );
+
+        assert_eq!(
+            rof_tokens.len(),
+            1,
+            "Should have exactly one ROF token (the outer one), but found {}: {:?}",
+            rof_tokens.len(),
+            rof_tokens
+                .iter()
+                .map(|t| &input[t.span.start()..t.span.end()])
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn test_whitespace_only_line_should_produce_newline() {
+        // This test should FAIL - it demonstrates the bug where whitespace-only lines 
+        // don't produce newline tokens after whitespace token removal
+        let input = "  \t  \n";
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        println!("Tokens for whitespace-only input {:?}:", input);
+        for (i, token) in tokens.iter().enumerate() {
+            let start = token.span.start();
+            let end = token.span.end();
+            println!("  Token {}: {:?} span {}..{} = {:?}", i, token.kind, start, end, &input[start..end]);
+        }
+
+        // Should have at least one newline token, even if whitespace tokens are removed
+        let newline_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Newline)
+            .collect();
+        
+        assert_eq!(
+            newline_tokens.len(),
+            1,
+            "Should have exactly one newline token even for whitespace-only input, but got {} tokens total: {:?}",
+            tokens.len(),
+            tokens.iter().map(|t| format!("{:?}", t.kind)).collect::<Vec<_>>()
         );
     }
 
