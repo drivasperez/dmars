@@ -4,6 +4,12 @@ pub struct Span {
     pub length: u32,
 }
 
+impl std::fmt::Display for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.start(), self.end())
+    }
+}
+
 impl Span {
     pub fn new(start: usize, length: usize) -> Self {
         Span {
@@ -22,6 +28,10 @@ impl Span {
 
     pub fn end(&self) -> usize {
         (self.start + self.length) as usize
+    }
+
+    pub fn range(&self) -> std::ops::Range<usize> {
+        self.start()..self.end()
     }
 
     /// Returns the line and column information of the beginning of the span.
@@ -56,7 +66,7 @@ impl LineInfo {
     pub fn line(&self) -> u32 {
         self.line
     }
-    
+
     pub fn column(&self) -> u32 {
         self.column
     }

@@ -6,3 +6,5 @@ pub mod assembler;
 
 pub use assembler::arith_eval::ArithmeticEvaluator;
 pub use assembler::error::ArithmeticError;
+
+mod show;

@@ -54,6 +54,9 @@ pub struct PLine {
     pub equ_count: u16,
     pub for_count: u16,
     pub rof_count: u16,
+
+    /// Span of the line-ending newline token (\n = length 1, \r\n = length 2)
+    pub line_break: Option<Span>,
 }
 
 impl PLine {
@@ -201,6 +204,7 @@ impl NormalizedWarriorFile {
         while i < self.buf.len() {
             let token = &self.buf.tokens[i];
             if token.kind == PTokenKind::Newline {
+                let newline_span = token.span;
                 if line_start < i {
                     let line_tokens = &self.buf.tokens[line_start..i];
 
@@ -209,13 +213,16 @@ impl NormalizedWarriorFile {
                         self.is_standalone_for_rof_rawstring(line_tokens, last_was_for);
 
                     if !is_standalone_rawstring {
-                        let line = self.build_line(line_tokens, line_start..i);
+                        let mut line = self.build_line(line_tokens, line_start..i);
+                        line.line_break = Some(newline_span);
                         // Track if this line contains a FOR token
                         last_was_for = line_tokens.iter().any(|t| t.kind == PTokenKind::For);
                         self.lines.push(line);
                     }
                 } else {
-                    self.lines.push(self.build_empty_line(i));
+                    let mut empty_line = self.build_empty_line(i);
+                    empty_line.line_break = Some(newline_span);
+                    self.lines.push(empty_line);
                     last_was_for = false;
                 }
                 i += 1;
@@ -232,8 +239,10 @@ impl NormalizedWarriorFile {
                 self.is_standalone_for_rof_rawstring(line_tokens, last_was_for);
 
             if !is_standalone_rawstring {
-                self.lines
-                    .push(self.build_line(line_tokens, line_start..self.buf.len()));
+                // Final line without newline terminator
+                let line = self.build_line(line_tokens, line_start..self.buf.len());
+                // line_break remains None for final line without terminating newline
+                self.lines.push(line);
             }
         }
 
@@ -277,6 +286,7 @@ impl NormalizedWarriorFile {
             for_count: token_counts.for_count,
             rof_count: token_counts.rof,
             opcode_count: token_counts.opcode,
+            line_break: None, // Will be populated in the next step
         }
     }
 
@@ -422,6 +432,7 @@ impl NormalizedWarriorFile {
         let span = self.buf.tokens[start]
             .span
             .union(&self.buf.tokens[start].span);
+        
         PLine {
             range: start..start + 1,
             span,
@@ -435,6 +446,7 @@ impl NormalizedWarriorFile {
             for_count: 0,
             rof_count: 0,
             opcode_count: 0,
+            line_break: None, // Will be set by caller
         }
     }
 }

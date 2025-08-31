@@ -1,3 +1,4 @@
+pub mod block_builder;
 pub mod error;
 pub mod lexer;
 pub mod normalize;

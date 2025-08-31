@@ -131,6 +131,10 @@ impl PToken {
     pub fn span(&self) -> &Span {
         &self.span
     }
+
+    pub fn text<'a>(&self, source: &'a str) -> &'a str {
+        &source[self.span.start()..self.span.end()]
+    }
 }
 
 macro_rules! lex_single_char {
@@ -203,18 +207,10 @@ impl<'s> Lexer<'s> {
         match self.peek() {
             None => Ok(None),
             Some(_) => match self.mode {
-                LexerMode::ParsingEquDefn => {
-                    self.lex_equ_definition().map(Some)
-                }
-                LexerMode::ParsingForExpression => {
-                    self.lex_for_expression().map(Some)
-                }
-                LexerMode::ParsingForBody => {
-                    self.lex_for_body().map(Some)
-                }
-                LexerMode::Default => {
-                    self.lex_token_default().map(Some)
-                }
+                LexerMode::ParsingEquDefn => self.lex_equ_definition().map(Some),
+                LexerMode::ParsingForExpression => self.lex_for_expression().map(Some),
+                LexerMode::ParsingForBody => self.lex_for_body().map(Some),
+                LexerMode::Default => self.lex_token_default().map(Some),
             },
         }
     }
@@ -423,8 +419,6 @@ impl<'s> Lexer<'s> {
             }
             _ => {}
         }
-
-        
 
         self.lex_token_default()
     }
@@ -1139,6 +1133,77 @@ mod test {
         assert_eq!(
             newline_count, 1,
             "Should have exactly one newline between RawString and ROF"
+        );
+    }
+
+    #[test]
+    fn test_nested_for_rof_aeka_reproduction() {
+        // Reproduce the exact issue from aeka.red lines 88-92
+        let input = "who         for     3\ncnt         for     (imp_prc&who)/2\n            jmp     imp_A_fld,imp_B_fld\n            rof\n            rof\n";
+        
+        println!("Testing nested FOR/ROF from aeka.red:");
+        println!("Input: {:?}", input);
+        
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        // Debug: print all tokens
+        println!("Generated tokens:");
+        for (i, token) in tokens.iter().enumerate() {
+            let start = token.span.start();
+            let end = token.span.end();
+            println!(
+                "  Token {}: {:?} span {}..{} = {:?}",
+                i,
+                token.kind,
+                start,
+                end,
+                &input[start..end]
+            );
+        }
+
+        // Expected: Only ONE ROF token at the end (the outer ROF)
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
+        
+        assert_eq!(
+            rof_tokens.len(), 
+            1, 
+            "Should have exactly one ROF token (the outer one), but found {}: {:?}", 
+            rof_tokens.len(),
+            rof_tokens.iter().map(|t| &input[t.span.start()..t.span.end()]).collect::<Vec<_>>()
+        );
+
+        // Expected: One RawString token containing the nested FOR/ROF body
+        let raw_string_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::RawString)
+            .collect();
+            
+        assert_eq!(
+            raw_string_tokens.len(),
+            1,
+            "Should have exactly one RawString token containing the FOR body"
+        );
+
+        let raw_string_content = &input[raw_string_tokens[0].span.start()..raw_string_tokens[0].span.end()];
+        println!("RawString content: {:?}", raw_string_content);
+        
+        // The RawString should contain the nested FOR/ROF structure
+        assert!(
+            raw_string_content.contains("cnt         for     (imp_prc&who)/2"),
+            "RawString should contain the nested FOR statement"
+        );
+        assert!(
+            raw_string_content.contains("jmp     imp_A_fld,imp_B_fld"),
+            "RawString should contain the jmp instruction"
+        );
+        assert!(
+            raw_string_content.contains("rof"),
+            "RawString should contain the inner ROF as text"
         );
     }
 

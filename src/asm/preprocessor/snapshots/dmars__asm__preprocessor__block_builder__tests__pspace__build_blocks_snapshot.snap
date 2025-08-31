@@ -1,0 +1,16 @@
+---
+source: src/asm/preprocessor/block_builder.rs
+expression: block_displays
+---
+[
+    "[CODE line 0| span 0:20]: This text before the",
+    "[FOR header for 0 | span 93:98]\n    This warrior demonstrates the new P-space features\n    of pMARS. It is by no means a competitive warrior.\n    By the way, this is a for/rof block comment.\n",
+    "[EQU name _RESULT| span 333:352]:  #0 ",
+    "[EQU name _COUNTER| span 410:429]:  #1 ",
+    "[EQU name _STRATEGY| span 443:462]:  #2 ",
+    "[FOR header for ROUNDS > 10 | span 477:492]\n",
+    "[CODE line 15| span 1182:1195]: naive   jmp 0",
+    "[CODE line 16| span 1235:1248]: win     jmp 0",
+    "[CODE line 18| span 1353:1366]: loss    jmp 0",
+    "[CODE line 20| span 1461:1474]: tie     jmp 0",
+]
