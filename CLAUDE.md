@@ -35,11 +35,15 @@ cargo build --release # Release build
 ```
 
 ### Testing
+
+Use cargo nextest to run tests instead of the default cargo test command.
+There is a `t` alias defined in `.cargo/config.toml`, so you can use `cargo t` to run tests.
+
 ```bash
-cargo test            # Run all tests
-cargo test [TESTNAME] # Run specific test
-cargo test --lib      # Test only library code
-cargo test --no-run   # Compile tests but don't run
+cargo t            # Run all tests
+cargo t [TESTNAME] # Run specific test
+cargo t --lib      # Test only library code
+cargo t --no-run   # Compile tests but don't run
 ```
 
 ### Benchmarking

@@ -1293,4 +1293,214 @@ mod test {
             .collect();
         assert_eq!(rof_tokens.len(), 1, "Should have exactly one ROF token");
     }
+
+    // ==========================================================================
+    // FOR/ROF Edge Case Tests - Documenting Correct Behavior per Redcode Grammar
+    // ==========================================================================
+    //
+    // Per Redcode grammar (doc/redcode.ref lines 172-174):
+    //   forrof_stmt :: labels index "for" expression<3> comment "\n"
+    //                  statement_list
+    //                  "rof" this_string "\n" ;
+    //
+    // The grammar specifies `"rof" this_string "\n"` where this_string is any
+    // characters until newline. This means:
+    // - `rof` at line start IS a valid ROF directive
+    // - `rof CONDITION` is valid (conditional ROF, as in pspace.red)
+    // - `rof arbitrary text` is technically valid per grammar
+    //
+    // These tests document the current CORRECT behavior.
+
+    #[test]
+    fn test_rof_at_line_start_closes_for() {
+        // Per grammar: "rof" this_string "\n" is valid ROF
+        // Line starting with "rof" (after whitespace) WILL be detected as ROF, closing the FOR
+        // This is CORRECT behavior - users should avoid "rof" at line start in comment blocks
+        let input = "for 0\n    rof means run of fortune\nrof\n";
+
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        // EXPECTED: TWO ROF tokens - "rof means..." closes FOR, then "rof" is standalone
+        // The first "rof means..." is valid ROF per grammar (rof + this_string)
+        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        assert_eq!(
+            rof_tokens.len(),
+            2,
+            "Both 'rof' lines should be detected as ROF directives"
+        );
+    }
+
+    #[test]
+    fn test_for_at_line_start_is_nested_for() {
+        // Per grammar: FOR at line start (with optional label) starts nested FOR
+        // "for fun" matches [label] FOR pattern where "for" is keyword and "fun" is expression
+        // This causes nesting level to increase, requiring matching ROF
+        let input = "for 0\n    for fun this is text\nrof\n";
+
+        let mut lexer = Lexer::new(input);
+        let result = lexer.lex_to_end();
+
+        // EXPECTED: UnterminatedFor error OR one FOR token with nesting issues
+        // "for fun" is detected as nested FOR, incrementing nesting to 2
+        // Single ROF only decrements to 1, not closing outer FOR
+        assert!(
+            result.is_err(),
+            "Should error: nested FOR without matching ROF"
+        );
+    }
+
+    #[test]
+    fn test_semicolon_protects_rof_keyword() {
+        // When there's a semicolon BEFORE "rof" on the line, comment wins
+        // because comments take priority in find_next_line_event (min_by_key)
+        let input = "for 0\n    ; rof is safe in a comment\nrof\n";
+
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        assert_eq!(rof_tokens.len(), 1, "Only the final 'rof' should be detected");
+    }
+
+    #[test]
+    fn test_keywords_mid_line_are_safe() {
+        // Keywords appearing MID-LINE are not detected
+        // This is why pspace.red works: "this is a for/rof block comment"
+        let input = "for 0\n    This mentions for and rof in the middle.\nrof\n";
+
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        let for_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::For).collect();
+        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+
+        assert_eq!(for_tokens.len(), 1, "Only outer FOR detected");
+        assert_eq!(rof_tokens.len(), 1, "Only final ROF detected");
+    }
+
+    #[test]
+    fn test_label_rof_not_detected_as_rof() {
+        // "label rof" should NOT be recognized as ROF because ROF requires line-start position
+        // This should work correctly (unlike the "rof text" case above)
+        let input = "for 1\n  body\nlabel rof\nrof\n";
+
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        // "label rof" is not detected as ROF because "label" comes first
+        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        assert_eq!(
+            rof_tokens.len(),
+            1,
+            "Only the final 'rof' should be a ROF token"
+        );
+
+        let raw_string = tokens
+            .iter()
+            .find(|t| t.kind == PTokenKind::RawString)
+            .unwrap();
+        let content = &input[raw_string.span.start()..raw_string.span.end()];
+        assert!(
+            content.contains("label rof"),
+            "ROF with label should be part of body"
+        );
+    }
+
+    #[test]
+    fn test_nonsense_rof_not_detected() {
+        // "nonsense rof" is NOT a ROF because "nonsense" comes before "rof"
+        let input = "for 1\n  body\nnonsense rof\nrof\n";
+
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        assert_eq!(
+            rof_tokens.len(),
+            1,
+            "Only the final 'rof' should be a ROF token"
+        );
+    }
+
+    #[test]
+    fn test_valid_rof_with_trailing_condition() {
+        // "rof CONDITION" is valid per Redcode grammar (line 174: "rof" this_string "\n")
+        // In pspace.red: "rof WARRIORS <= 2" is used for conditional compilation
+        let input = "for WARRIORS <= 2\n  body\nrof WARRIORS <= 2\n";
+
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        // ROF should be recognized even with trailing conditional
+        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        assert_eq!(
+            rof_tokens.len(),
+            1,
+            "ROF should be recognized with trailing condition"
+        );
+    }
+
+    #[test]
+    fn test_rof_with_comment_vs_condition() {
+        // Both patterns should work:
+        // 1. "rof ; comment" - traditional comment
+        // 2. "rof CONDITION" - conditional (pMARS feature)
+        let input_comment = "for 1\n  body\nrof ; this is a comment\n";
+        let input_cond = "for ROUNDS > 10\n  body\nrof ROUNDS > 10\n";
+
+        let mut lexer1 = Lexer::new(input_comment);
+        lexer1.lex_to_end().unwrap();
+        assert_eq!(
+            lexer1
+                .tokens()
+                .iter()
+                .filter(|t| t.kind == PTokenKind::Rof)
+                .count(),
+            1
+        );
+
+        let mut lexer2 = Lexer::new(input_cond);
+        lexer2.lex_to_end().unwrap();
+        assert_eq!(
+            lexer2
+                .tokens()
+                .iter()
+                .filter(|t| t.kind == PTokenKind::Rof)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_deeply_nested_for_three_levels() {
+        let input =
+            "for OUTER\n  for MIDDLE\n    for INNER\n      code\n    rof\n  rof\nrof\n";
+
+        let mut lexer = Lexer::new(input);
+        lexer.lex_to_end().unwrap();
+        let tokens = lexer.tokens();
+
+        // Only outer FOR and outer ROF should be tokens
+        let for_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::For).collect();
+        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+
+        assert_eq!(for_tokens.len(), 1, "Only outer FOR should be a token");
+        assert_eq!(rof_tokens.len(), 1, "Only outer ROF should be a token");
+
+        // RawString should contain all nested content
+        let raw_string = tokens
+            .iter()
+            .find(|t| t.kind == PTokenKind::RawString)
+            .unwrap();
+        let content = &input[raw_string.span.start()..raw_string.span.end()];
+        assert!(content.contains("for MIDDLE"));
+        assert!(content.contains("for INNER"));
+    }
 }

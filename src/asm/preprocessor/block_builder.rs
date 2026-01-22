@@ -492,4 +492,71 @@ mod tests {
     snapshot_warrior_blocks!(rave);
     snapshot_warrior_blocks!(test_eval);
     snapshot_warrior_blocks!(validate);
+
+    // ==========================================================================
+    // FOR/ROF Edge Case Tests - Documenting block building behavior
+    // ==========================================================================
+
+    #[test]
+    fn test_for_block_pspace_style_comment() {
+        // Reproduce the FOR 0 comment pattern from pspace.red
+        // This works because keywords "for" and "rof" appear MID-LINE, not at line start
+        let input =
+            "for 0\n    This is a block comment.\n    It can mention for and rof freely.\nrof\n";
+
+        let (tokens, normalized) = tokenize_and_normalize(input);
+        let blocks = build_blocks(&tokens, normalized.lines(), input).unwrap();
+
+        // Should have one FOR block
+        let for_blocks: Vec<_> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::For { .. }))
+            .collect();
+        assert_eq!(for_blocks.len(), 1);
+
+        if let Block::For {
+            count_expr,
+            body_span,
+            ..
+        } = &for_blocks[0]
+        {
+            // count_expr should contain the "0" token
+            assert!(count_expr.iter().any(|t| t.kind == PTokenKind::Number));
+
+            // body_span should cover the comment content
+            let body_content = &input[body_span.start()..body_span.end()];
+            assert!(
+                body_content.contains("mention for and rof"),
+                "Body should contain the comment text with mid-line keywords"
+            );
+        } else {
+            panic!("Expected FOR block");
+        }
+    }
+
+    #[test]
+    fn test_for_block_with_nested_for_rof() {
+        // Test that nested FOR/ROF is properly contained in the body
+        let input = "for OUTER\n  for INNER\n    code\n  rof\nrof\n";
+
+        let (tokens, normalized) = tokenize_and_normalize(input);
+        let blocks = build_blocks(&tokens, normalized.lines(), input).unwrap();
+
+        // Should have one FOR block (the outer one)
+        let for_blocks: Vec<_> = blocks
+            .iter()
+            .filter(|b| matches!(b, Block::For { .. }))
+            .collect();
+        assert_eq!(for_blocks.len(), 1, "Should have exactly one FOR block");
+
+        if let Block::For { body_span, .. } = &for_blocks[0] {
+            let body_content = &input[body_span.start()..body_span.end()];
+            // Body should contain the nested FOR/ROF structure
+            assert!(
+                body_content.contains("for INNER"),
+                "Body should contain nested FOR"
+            );
+            assert!(body_content.contains("rof"), "Body should contain inner ROF");
+        }
+    }
 }

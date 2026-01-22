@@ -729,4 +729,47 @@ mod test {
     snapshot_warrior!(rave);
     snapshot_warrior!(test_eval);
     snapshot_warrior!(validate);
+
+    // ==========================================================================
+    // FOR/ROF Edge Case Tests - Documenting ROF classification behavior
+    // ==========================================================================
+
+    #[test]
+    fn test_rof_classification_valid_cases() {
+        // Test that normalizer correctly classifies ROF lines
+
+        // Valid ROF - just "rof" on its own line
+        let result = normalize_input("rof\n");
+        let lines = result.lines();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind, LineKind::DirectiveRof);
+        assert_eq!(lines[0].rof_count, 1);
+
+        // Valid ROF with trailing comment
+        let result = normalize_input("rof ; comment\n");
+        let lines = result.lines();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind, LineKind::DirectiveRof);
+        assert_eq!(lines[0].rof_count, 1);
+
+        // Valid ROF with leading whitespace
+        let result = normalize_input("  rof\n");
+        let lines = result.lines();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind, LineKind::DirectiveRof);
+    }
+
+    #[test]
+    fn test_rof_with_trailing_condition_classification() {
+        // ROF with trailing conditional (pMARS feature used in pspace.red)
+        // "rof CONDITION" is valid per grammar: "rof" this_string "\n"
+        // Note: This tests standalone ROF classification, not inside FOR body
+        let result = normalize_input("rof WARRIORS <= 2\n");
+        let lines = result.lines();
+
+        // Should still be classified as DirectiveRof
+        // The trailing text is just captured as part of the ROF line
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind, LineKind::DirectiveRof);
+    }
 }
