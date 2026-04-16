@@ -26,6 +26,11 @@ pub enum Block {
         /// Counter variable name declared on the `FOR` line (e.g. the
         /// `cnt` in `cnt for 65`). `None` when the header is just `for N`.
         counter_name: Option<String>,
+        /// Any identifiers preceding the counter on the FOR header
+        /// (e.g. `sdre` in `sdre fftr for 50`). pmars treats them as
+        /// labels that fall through to the FOR's first emitted
+        /// instruction.
+        leading_labels: Vec<String>,
         count_expr: Vec<PToken>,
         header_span: Span,
         body_span: Span,
@@ -65,6 +70,7 @@ impl Show for Block {
             }
             Block::For {
                 counter_name: _,
+                leading_labels: _,
                 count_expr: _,
                 header_span,
                 body_span,
@@ -125,8 +131,7 @@ impl<'a> Parser<'a> {
     }
 
     fn consume_remaining(&mut self) -> Vec<PToken> {
-        // Filter out whitespace tokens from remaining tokens
-        let remaining: Vec<PToken> = self.tokens[self.position..].iter().cloned().collect();
+        let remaining = self.tokens[self.position..].to_vec();
         self.position = self.tokens.len();
         remaining
     }
@@ -160,7 +165,8 @@ pub fn build_blocks(
             }
             LineKind::DirectiveFor => {
                 let sem = sem_slice(tokens, line);
-                let (idx_name, count_expr) = parse_for_header(sem, line.span, source)?;
+                let (idx_name, leading_labels, count_expr) =
+                    parse_for_header(sem, line.span, source)?;
 
                 let rof_line = &lines.get(i + 1).ok_or(PreprocessorError::UnexpectedEof)?;
 
@@ -179,11 +185,12 @@ pub fn build_blocks(
 
                 let body_span = Span {
                     start: body_start,
-                    length: body_end.saturating_sub(body_start).max(0), // min 0 if body_end < body_start somehow
+                    length: body_end.saturating_sub(body_start),
                 };
 
                 let for_block = Block::For {
                     counter_name: if idx_name.is_empty() { None } else { Some(idx_name) },
+                    leading_labels,
                     count_expr,
                     header_span: line.span,
                     body_span,
@@ -215,34 +222,39 @@ fn parse_for_header(
     sem: &[PToken],
     _span: Span,
     source: &str,
-) -> Result<(String, Vec<PToken>), PreprocessorError> {
-    // FOR header should look like `[idx] FOR count` where idx is an optional label, count is an expression.
+) -> Result<(String, Vec<String>, Vec<PToken>), PreprocessorError> {
+    // FOR header is `[label...] [counter] FOR <count_expr>`. Any
+    // identifiers before the FOR keyword are accepted: pmars's `blkfor`
+    // walks them as label aliases up to the (optional) final counter
+    // name. We carry only the counter name out of this parser; the
+    // pending labels are recorded by the caller against the FOR block's
+    // first emitted instruction.
 
     let mut parser = Parser::new(sem);
 
-    // Check first token - could be identifier (index var) or FOR keyword
-    let first_token = parser.peek().ok_or(PreprocessorError::UnexpectedEof)?;
-
-    let index_name = if first_token.kind == PTokenKind::Ident {
-        // Has optional index variable
-        let ident_token = parser.advance().unwrap();
-        ident_token.text(source).to_string()
-    } else {
-        // No index variable, use empty string as default
-        String::new()
-    };
-
-    // Expect FOR keyword
-    parser.expect_token(PTokenKind::For)?;
-
-    // Everything remaining is the count expression
-    let count_expr = parser.consume_remaining();
-
-    if count_expr.is_empty() {
-        return Err(PreprocessorError::MalformedEquDirective); // TODO: Add specific FOR error
+    // Collect all leading identifiers up to the FOR keyword.
+    let mut leading_idents: Vec<String> = Vec::new();
+    while let Some(tok) = parser.peek() {
+        if tok.kind != PTokenKind::Ident {
+            break;
+        }
+        let advanced = parser.advance().unwrap();
+        leading_idents.push(advanced.text(source).to_string());
     }
 
-    Ok((index_name, count_expr))
+    parser.expect_token(PTokenKind::For)?;
+
+    // The last identifier (if any) is the counter variable; everything
+    // before it is a label name that pmars attaches to the FOR's first
+    // emitted instruction.
+    let index_name = leading_idents.pop().unwrap_or_default();
+
+    let count_expr = parser.consume_remaining();
+    if count_expr.is_empty() {
+        return Err(PreprocessorError::MalformedEquDirective);
+    }
+
+    Ok((index_name, leading_idents, count_expr))
 }
 
 fn parse_equ(sem: &[PToken], source: &str) -> BuildBlockResult<(String, PToken)> {
@@ -364,7 +376,7 @@ mod tests {
         let (tokens, _) = tokenize_and_normalize(input);
 
         // Manually create semantic tokens (just the ones we care about)
-        let sem_tokens: Vec<_> = tokens.iter().cloned().collect();
+        let sem_tokens: Vec<_> = tokens.to_vec();
 
         let result = parse_for_header(
             &sem_tokens,
@@ -373,8 +385,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.0, "i");
-        assert_eq!(result.1.len(), 1);
-        assert_eq!(result.1[0].kind, PTokenKind::Number);
+        assert!(result.1.is_empty(), "no leading labels expected");
+        assert_eq!(result.2.len(), 1);
+        assert_eq!(result.2[0].kind, PTokenKind::Number);
     }
 
     #[test]
@@ -382,7 +395,7 @@ mod tests {
         let input = "for 5";
         let (tokens, _) = tokenize_and_normalize(input);
 
-        let sem_tokens: Vec<_> = tokens.iter().cloned().collect();
+        let sem_tokens: Vec<_> = tokens.to_vec();
 
         let result = parse_for_header(
             &sem_tokens,
@@ -391,8 +404,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.0, ""); // Empty string for no index
-        assert_eq!(result.1.len(), 1);
-        assert_eq!(result.1[0].kind, PTokenKind::Number);
+        assert!(result.1.is_empty(), "no leading labels expected");
+        assert_eq!(result.2.len(), 1);
+        assert_eq!(result.2[0].kind, PTokenKind::Number);
     }
 
     #[test]

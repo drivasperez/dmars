@@ -77,18 +77,35 @@ fn main() {
     println!("Corpus: {total} warriors under {}", root.display());
     println!("  DMARS assembles            : {assembles}/{total}");
     println!("  Agrees with pmars          : {matches_pmars}/{total}   (successful match or both-reject)");
-    // Surface everything DMARS disagrees about, plus warriors pmars accepts
-    // that we don't — the concrete ratchet.
-    let mismatches: Vec<_> = failures
+    // Surface every asymmetry, broken into the three buckets that
+    // matter (same-output disagreements, dmars-only-accepts,
+    // dmars-only-rejects). Anything not listed is a clean match.
+    let cat = |needle: &str| -> Vec<&str> {
+        failures
+            .iter()
+            .filter(|(_, err)| err.contains(needle))
+            .map(|(p, _)| p.file_name().unwrap_or_default().to_str().unwrap_or(""))
+            .collect()
+    };
+    let disagrees = cat("disagrees");
+    let dmars_only = cat("DMARS accepted");
+    let pmars_only: Vec<&str> = failures
         .iter()
-        .filter(|(_, err)| err.contains("disagrees") || err.starts_with("dmars"))
+        .filter(|(_, err)| err.starts_with("dmars"))
+        .map(|(p, _)| p.file_name().unwrap_or_default().to_str().unwrap_or(""))
         .collect();
-    if !mismatches.is_empty() {
-        println!("  Divergences ({}):", mismatches.len());
-        for (path, _) in &mismatches {
-            println!("    {}", path.file_name().unwrap_or_default().to_string_lossy());
+    let print_bucket = |label: &str, items: &[&str]| {
+        if items.is_empty() {
+            return;
         }
-    }
+        println!("  {label} ({}):", items.len());
+        for name in items {
+            println!("    {name}");
+        }
+    };
+    print_bucket("Both accept, output disagrees", &disagrees);
+    print_bucket("DMARS accepts, pmars rejects", &dmars_only);
+    print_bucket("pmars accepts, DMARS rejects", &pmars_only);
 }
 
 fn repo_root() -> PathBuf {
@@ -219,7 +236,7 @@ fn parse_instruction_line(line: &str) -> Option<dmars::asm::listing::Instruction
         .map(|(v, r)| (v.trim(), r.trim_start()))?;
     let a_value: i64 = a_value_str.parse().ok()?;
     let (b_mode, b_rest) = split_mode_symbol(after_a)?;
-    let b_value: i64 = b_rest.trim().split_whitespace().next()?.parse().ok()?;
+    let b_value: i64 = b_rest.split_whitespace().next()?.parse().ok()?;
     Some(dmars::asm::listing::Instruction {
         label,
         opcode,

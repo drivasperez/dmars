@@ -150,6 +150,10 @@ fn emit_listing(
                 // Not yet represented in ListingOutput — intentional no-op so
                 // warriors with PIN directives can still round-trip.
             }
+            ExpandedContent::LabelMarker => {
+                // Pure label binding (set by FOR header expansion).
+                // Labels were already recorded by `collect_labels`.
+            }
         }
     }
 
@@ -276,6 +280,12 @@ fn parse_instruction(text: &str) -> Result<ParsedInstruction, EncodeError> {
         split_mode_and_expr(b_part)
     };
 
+    if expr_has_embedded_sigil(&a_expr) || expr_has_embedded_sigil(&b_expr) {
+        return Err(EncodeError::MissingOpcode(format!(
+            "stray addressing-mode sigil in operand (missing comma?): {text}"
+        )));
+    }
+
     Ok(ParsedInstruction {
         opcode,
         modifier,
@@ -302,13 +312,25 @@ fn split_top_level_comma(s: &str) -> (&str, &str) {
 fn split_mode_and_expr(s: &str) -> (char, String) {
     let trimmed = s.trim_start();
     let mut chars = trimmed.chars();
-    if let Some(ch) = chars.next() {
-        if matches!(ch, '#' | '$' | '@' | '<' | '>' | '*' | '{' | '}') {
-            return (ch, chars.as_str().trim().to_string());
-        }
+    if let Some(ch) = chars.next()
+        && matches!(ch, '#' | '$' | '@' | '<' | '>' | '*' | '{' | '}')
+    {
+        return (ch, chars.as_str().trim().to_string());
     }
     // No explicit mode sigil: direct (`$`) is the pmars default.
     ('$', trimmed.trim().to_string())
+}
+
+/// True if the operand expression body contains a stray mode sigil
+/// (e.g. `0 #0` arising from a missing comma in `dat #0 #0`). pmars
+/// rejects this with "Improper placement of '#'"; dmars used to
+/// silently keep only the first number.
+///
+/// Only `#`, `@`, `{`, `}` qualify — those are mode-sigil-only.
+/// `<`, `>`, `*` are dual-purpose (also comparison / multiplication
+/// operators), so they can legitimately appear inside expressions.
+fn expr_has_embedded_sigil(expr: &str) -> bool {
+    expr.chars().any(|c| matches!(c, '#' | '@' | '{' | '}'))
 }
 
 /// Default-modifier rules per ICWS'94 (see pmars asm.c ~line 1374).

@@ -2,6 +2,12 @@
 //! them under ICWS'94 semantics. Mirrors pmars `sim.c` enough to be
 //! oracle-comparable, but uses Rust idioms (packed Cell, dispatch table,
 //! per-warrior ring buffers).
+//!
+//! No `unsafe` is permitted in this module. The packed `Cell` decode
+//! used to rely on `mem::transmute` (~1% faster); we picked safety
+//! over a sub-2% sim throughput win.
+
+#![forbid(unsafe_code)]
 
 pub mod battle;
 pub mod cell;

@@ -34,56 +34,23 @@ pub enum Op {
     Stp,
 }
 
-impl Op {
-    pub const COUNT: u8 = 19;
+/// (name, variant) pairs are the single source of truth for `parse`
+/// and `name`. Linear scan over 19 entries is fine; neither is hot.
+const OP_TABLE: &[(&str, Op)] = &[
+    ("MOV", Op::Mov), ("ADD", Op::Add), ("SUB", Op::Sub), ("MUL", Op::Mul),
+    ("DIV", Op::Div), ("MOD", Op::Mod), ("JMZ", Op::Jmz), ("JMN", Op::Jmn),
+    ("DJN", Op::Djn), ("CMP", Op::Cmp), ("SLT", Op::Slt), ("SPL", Op::Spl),
+    ("DAT", Op::Dat), ("JMP", Op::Jmp), ("SEQ", Op::Seq), ("SNE", Op::Sne),
+    ("NOP", Op::Nop), ("LDP", Op::Ldp), ("STP", Op::Stp),
+];
 
+impl Op {
     pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "MOV" => Op::Mov,
-            "ADD" => Op::Add,
-            "SUB" => Op::Sub,
-            "MUL" => Op::Mul,
-            "DIV" => Op::Div,
-            "MOD" => Op::Mod,
-            "JMZ" => Op::Jmz,
-            "JMN" => Op::Jmn,
-            "DJN" => Op::Djn,
-            "CMP" => Op::Cmp,
-            "SLT" => Op::Slt,
-            "SPL" => Op::Spl,
-            "DAT" => Op::Dat,
-            "JMP" => Op::Jmp,
-            "SEQ" => Op::Seq,
-            "SNE" => Op::Sne,
-            "NOP" => Op::Nop,
-            "LDP" => Op::Ldp,
-            "STP" => Op::Stp,
-            _ => return None,
-        })
+        OP_TABLE.iter().find(|(n, _)| *n == s).map(|(_, op)| *op)
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Op::Mov => "MOV",
-            Op::Add => "ADD",
-            Op::Sub => "SUB",
-            Op::Mul => "MUL",
-            Op::Div => "DIV",
-            Op::Mod => "MOD",
-            Op::Jmz => "JMZ",
-            Op::Jmn => "JMN",
-            Op::Djn => "DJN",
-            Op::Cmp => "CMP",
-            Op::Slt => "SLT",
-            Op::Spl => "SPL",
-            Op::Dat => "DAT",
-            Op::Jmp => "JMP",
-            Op::Seq => "SEQ",
-            Op::Sne => "SNE",
-            Op::Nop => "NOP",
-            Op::Ldp => "LDP",
-            Op::Stp => "STP",
-        }
+        OP_TABLE.iter().find(|(_, op)| *op == self).map(|(n, _)| *n).unwrap()
     }
 }
 
@@ -99,32 +66,19 @@ pub enum Modifier {
     I,
 }
 
-impl Modifier {
-    pub const COUNT: u8 = 7;
+const MODIFIER_TABLE: &[(&str, Modifier)] = &[
+    ("A", Modifier::A), ("B", Modifier::B), ("AB", Modifier::AB),
+    ("BA", Modifier::BA), ("F", Modifier::F), ("X", Modifier::X),
+    ("I", Modifier::I),
+];
 
+impl Modifier {
     pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "A" => Modifier::A,
-            "B" => Modifier::B,
-            "AB" => Modifier::AB,
-            "BA" => Modifier::BA,
-            "F" => Modifier::F,
-            "X" => Modifier::X,
-            "I" => Modifier::I,
-            _ => return None,
-        })
+        MODIFIER_TABLE.iter().find(|(n, _)| *n == s).map(|(_, m)| *m)
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Modifier::A => "A",
-            Modifier::B => "B",
-            Modifier::AB => "AB",
-            Modifier::BA => "BA",
-            Modifier::F => "F",
-            Modifier::X => "X",
-            Modifier::I => "I",
-        }
+        MODIFIER_TABLE.iter().find(|(_, m)| *m == self).map(|(n, _)| *n).unwrap()
     }
 }
 
@@ -141,32 +95,24 @@ pub enum Mode {
     APostincrement,     // }
 }
 
+const MODE_TABLE: &[(char, Mode)] = &[
+    ('#', Mode::Immediate),
+    ('$', Mode::Direct),
+    ('@', Mode::BIndirect),
+    ('<', Mode::BPredecrement),
+    ('>', Mode::BPostincrement),
+    ('*', Mode::AIndirect),
+    ('{', Mode::APredecrement),
+    ('}', Mode::APostincrement),
+];
+
 impl Mode {
     pub fn parse(c: char) -> Option<Self> {
-        Some(match c {
-            '#' => Mode::Immediate,
-            '$' => Mode::Direct,
-            '@' => Mode::BIndirect,
-            '<' => Mode::BPredecrement,
-            '>' => Mode::BPostincrement,
-            '*' => Mode::AIndirect,
-            '{' => Mode::APredecrement,
-            '}' => Mode::APostincrement,
-            _ => return None,
-        })
+        MODE_TABLE.iter().find(|(g, _)| *g == c).map(|(_, m)| *m)
     }
 
     pub fn glyph(self) -> char {
-        match self {
-            Mode::Immediate => '#',
-            Mode::Direct => '$',
-            Mode::BIndirect => '@',
-            Mode::BPredecrement => '<',
-            Mode::BPostincrement => '>',
-            Mode::AIndirect => '*',
-            Mode::APredecrement => '{',
-            Mode::APostincrement => '}',
-        }
+        MODE_TABLE.iter().find(|(_, m)| *m == self).map(|(g, _)| *g).unwrap()
     }
 }
 
@@ -206,28 +152,41 @@ impl Cell {
         b: 0,
     };
 
-    /// Decoded opcode index. Use `dispatch()` for the (op, modifier) key.
+    /// Decoded opcode. Explicit match per variant: with all 19 valid
+    /// codes enumerated and `_ => unreachable!()` for the rest, LLVM
+    /// elides the bounds check that an array lookup would carry. Only
+    /// reachable through `Cell::pack`; direct field mutation that
+    /// stores an out-of-range encoding is a contract violation.
     #[inline]
     pub fn op(self) -> Op {
-        // Safe: every Cell we construct sets op via `pack`, which masks to
-        // valid Op variants. We index dispatch tables by `dispatch()` so
-        // mis-decoding here doesn't escape into UB.
-        unsafe { std::mem::transmute(self.op >> 3) }
+        match self.op >> 3 {
+            0 => Op::Mov, 1 => Op::Add, 2 => Op::Sub, 3 => Op::Mul,
+            4 => Op::Div, 5 => Op::Mod, 6 => Op::Jmz, 7 => Op::Jmn,
+            8 => Op::Djn, 9 => Op::Cmp, 10 => Op::Slt, 11 => Op::Spl,
+            12 => Op::Dat, 13 => Op::Jmp, 14 => Op::Seq, 15 => Op::Sne,
+            16 => Op::Nop, 17 => Op::Ldp, 18 => Op::Stp,
+            _ => unreachable!(),
+        }
     }
 
     #[inline]
     pub fn modifier(self) -> Modifier {
-        unsafe { std::mem::transmute(self.op & 0b111) }
+        match self.op & 0b111 {
+            0 => Modifier::A, 1 => Modifier::B, 2 => Modifier::AB,
+            3 => Modifier::BA, 4 => Modifier::F, 5 => Modifier::X,
+            6 => Modifier::I,
+            _ => unreachable!(),
+        }
     }
 
     #[inline]
     pub fn a_mode(self) -> Mode {
-        unsafe { std::mem::transmute(self.modes >> 4) }
+        decode_mode(self.modes >> 4)
     }
 
     #[inline]
     pub fn b_mode(self) -> Mode {
-        unsafe { std::mem::transmute(self.modes & 0b1111) }
+        decode_mode(self.modes & 0b1111)
     }
 
     /// Dispatch key: `(op << 3) | modifier`. Matches pmars `OP(op, mod)`
@@ -235,6 +194,17 @@ impl Cell {
     #[inline]
     pub fn dispatch(self) -> u8 {
         self.op
+    }
+}
+
+#[inline]
+fn decode_mode(v: u8) -> Mode {
+    match v {
+        0 => Mode::Immediate, 1 => Mode::Direct, 2 => Mode::BIndirect,
+        3 => Mode::BPredecrement, 4 => Mode::BPostincrement,
+        5 => Mode::AIndirect, 6 => Mode::APredecrement,
+        7 => Mode::APostincrement,
+        _ => unreachable!(),
     }
 }
 

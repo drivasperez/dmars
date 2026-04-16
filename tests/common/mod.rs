@@ -307,9 +307,8 @@ fn parse_instruction_line(line: &str) -> Option<Instruction> {
     }
 
     // Modifier: up to 2 uppercase letters, then whitespace
-    let mut iter = after_opcode.char_indices();
     let mut mod_end = 0;
-    while let Some((i, c)) = iter.next() {
+    for (i, c) in after_opcode.char_indices() {
         if c.is_ascii_alphabetic() {
             mod_end = i + c.len_utf8();
         } else {
@@ -332,7 +331,7 @@ fn parse_instruction_line(line: &str) -> Option<Instruction> {
 
     // B-field
     let (b_mode, b_rest) = split_mode_symbol(after_a)?;
-    let b_value: i64 = b_rest.trim().split_whitespace().next()?.parse().ok()?;
+    let b_value: i64 = b_rest.split_whitespace().next()?.parse().ok()?;
 
     Some(Instruction {
         label,

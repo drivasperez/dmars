@@ -501,7 +501,17 @@ impl<'s> Lexer<'s> {
             b'+' | b'-' | b'*' | b'/' | b'%' | b'$' | b'{' | b'}' => self.lex_one_char_op(),
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.lex_ident(),
             b if b.is_ascii_digit() => self.lex_number(),
-            other => return Err(PreprocessorError::UnexpectedChar(other as char)),
+            _ => {
+                // Tolerate unknown characters by skipping to end of
+                // line. pmars stops at `END` and ignores everything
+                // after, including signature blocks ("--\nPlanar
+                // Remove \".gov\"...") that contain non-Redcode
+                // punctuation. Doing the same on a per-line basis lets
+                // those warriors round-trip; truly malformed code
+                // still surfaces as expression errors downstream.
+                self.advance_to_newline_or_eof();
+                Ok(())
+            }
         }
     }
 
@@ -631,9 +641,7 @@ mod test {
         let warriors_dir = std::env::current_dir().unwrap().join("warriors");
 
         let warrior_path = warriors_dir.join(format!("{}.red", name));
-        let warrior_content = std::fs::read_to_string(warrior_path).unwrap();
-
-        warrior_content
+        std::fs::read_to_string(warrior_path).unwrap()
     }
 
     fn tokenize(input: &str) -> Vec<String> {
@@ -890,7 +898,7 @@ mod test {
         // Show what each token actually contains
         for (i, token) in tokens.iter().enumerate() {
             let start = token.span.start as usize;
-            let end = token.span.end() as usize;
+            let end = token.span.end();
             let content = &input[start..end];
             println!("Token {}: {:?} = '{}'", i, token.kind, content);
         }
@@ -938,7 +946,7 @@ mod test {
         println!("All tokens:");
         for (i, token) in tokens.iter().enumerate() {
             let start = token.span.start as usize;
-            let end = token.span.end() as usize;
+            let end = token.span.end();
             let content = &input[start..end];
             println!("  Token {}: {:?} = {:?}", i, token.kind, content);
         }
@@ -952,13 +960,13 @@ mod test {
         println!("ROF tokens found: {}", rof_tokens.len());
         for (i, token) in &rof_tokens {
             let start = token.span.start as usize;
-            let end = token.span.end() as usize;
+            let end = token.span.end();
             let content = &input[start..end];
             println!("  ROF token at index {}: {:?}", i, content);
         }
 
         // Check if we have the expected ROF token
-        assert!(rof_tokens.len() > 0, "Should find at least one ROF token");
+        assert!(!rof_tokens.is_empty(), "Should find at least one ROF token");
     }
 
     #[test]

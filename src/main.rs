@@ -81,17 +81,18 @@ struct AssembleArgs {
 
 impl AssembleArgs {
     fn config(&self) -> Config {
-        let mut c = Config::default();
-        c.core_size = self.core_size;
-        c.max_length = self.max_length;
-        c.max_processes = self.max_processes;
-        c.max_cycles = self.max_cycles;
-        c.rounds = self.rounds;
-        c.warriors = self.warriors;
-        c.read_limit = self.core_size;
-        c.write_limit = self.core_size;
-        c.pspace_size = self.core_size / 16;
-        c
+        Config {
+            core_size: self.core_size,
+            max_length: self.max_length,
+            max_processes: self.max_processes,
+            max_cycles: self.max_cycles,
+            rounds: self.rounds,
+            warriors: self.warriors,
+            read_limit: self.core_size,
+            write_limit: self.core_size,
+            pspace_size: self.core_size / 16,
+            ..Config::default()
+        }
     }
 }
 
@@ -225,18 +226,19 @@ enum OutputFormat {
 
 impl RunArgs {
     fn assemble_config(&self) -> Config {
-        let mut c = Config::default();
-        c.core_size = self.core_size;
-        c.max_length = self.max_length;
-        c.max_processes = self.max_processes;
-        c.max_cycles = self.max_cycles;
-        c.rounds = self.rounds;
-        c.warriors = self.warriors.len() as i64;
-        c.min_distance = self.min_distance;
-        c.read_limit = self.core_size;
-        c.write_limit = self.core_size;
-        c.pspace_size = self.core_size / 16;
-        c
+        Config {
+            core_size: self.core_size,
+            max_length: self.max_length,
+            max_processes: self.max_processes,
+            max_cycles: self.max_cycles,
+            rounds: self.rounds,
+            warriors: self.warriors.len() as i64,
+            min_distance: self.min_distance,
+            read_limit: self.core_size,
+            write_limit: self.core_size,
+            pspace_size: self.core_size / 16,
+            ..Config::default()
+        }
     }
 }
 

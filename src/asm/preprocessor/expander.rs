@@ -54,6 +54,13 @@ pub enum ExpandedContent {
     End { expr: Option<String> },
     /// `PIN <expr>` — sets the P-space tag.
     Pin { expr: String },
+    /// Synthetic placeholder used to bind labels to a specific
+    /// instruction address without emitting an instruction. Carries no
+    /// instruction; the encoder records `line.labels` against the
+    /// current address counter, then advances nothing. Created by the
+    /// FOR-header expansion when leading labels need to take the value
+    /// of `line` at header time (mirrors pmars `blkfor`).
+    LabelMarker,
 }
 
 /// Output of the expansion pass: the flat line list plus any EQU bindings
@@ -145,6 +152,11 @@ struct Expander<'p> {
     /// per-block and changes per call.
     text_macros: HashMap<String, String>,
     output: Vec<ExpandedLine>,
+    /// Set once we've emitted an `END` directive. Subsequent blocks are
+    /// silently dropped — pmars treats `END` as a hard stop and ignores
+    /// trailing content (e.g. email signatures embedded in `.red`
+    /// posts to rec.games.corewar).
+    end_seen: bool,
 }
 
 impl<'p> Expander<'p> {
@@ -154,6 +166,7 @@ impl<'p> Expander<'p> {
             pending_labels: Vec::new(),
             text_macros: HashMap::new(),
             output: Vec::new(),
+            end_seen: false,
         }
     }
 
@@ -174,7 +187,25 @@ impl<'p> Expander<'p> {
         lines: &[PLine],
         blocks: &[Block],
     ) -> PreprocessorResult<()> {
+        // Pre-pass: register every top-level EQU's explicit name
+        // before processing anything else, so code that references
+        // EQUs defined later in the file resolves correctly. The main
+        // pass below still walks each Block::Equ and runs process_equ,
+        // which adds any pending-label aliases — but won't redefine
+        // names already seen here.
         for block in blocks {
+            if let Block::Equ { name, body, .. } = block {
+                let body_text = body.text(source).trim().to_string();
+                self.text_macros
+                    .entry(name.clone())
+                    .or_insert(body_text);
+            }
+        }
+
+        for block in blocks {
+            if self.end_seen {
+                break;
+            }
             // pmars's trav2 substitutes `CURLINE` with the current emitted
             // instruction count each time it's seen. We approximate that by
             // refreshing the macro before every block — it's accurate for
@@ -188,14 +219,37 @@ impl<'p> Expander<'p> {
                     self.process_code(source, tokens, lines, *line_idx as usize, *span)?;
                 }
                 Block::Equ { name, body, .. } => {
+                    // Explicit name was registered in the pre-pass; we
+                    // only need to add pending-label aliases here.
                     self.process_equ(source, name, body)?;
                 }
                 Block::For {
                     counter_name,
+                    leading_labels,
                     count_expr,
+                    header_span,
                     body_span,
-                    ..
                 } => {
+                    // Bind any FOR-header labels (e.g. `sdre` in
+                    // `sdre fftr for 50`) to the current emit address
+                    // *now*, before the body expands. pmars's blkfor
+                    // does this by stamping `reftbl->value = line`. We
+                    // synthesize a LabelMarker line carrying these
+                    // labels — the encoder records them against the
+                    // current address without advancing it. Important
+                    // for FOR with count=0 plus EQU-on-next-line
+                    // patterns (stillborn02): otherwise the labels
+                    // would carry into pending and EQU would steal
+                    // them, producing a circular alias.
+                    let mut all_labels = std::mem::take(&mut self.pending_labels);
+                    all_labels.extend(leading_labels.iter().cloned());
+                    if !all_labels.is_empty() {
+                        self.output.push(ExpandedLine {
+                            labels: all_labels,
+                            content: ExpandedContent::LabelMarker,
+                            span: *header_span,
+                        });
+                    }
                     self.process_for(
                         source,
                         counter_name.as_deref(),
@@ -219,16 +273,29 @@ impl<'p> Expander<'p> {
     /// Register an EQU binding. Every currently-pending label becomes an
     /// alias for this body alongside the explicit name, matching pMARS's
     /// `equtbl` (one `ref_st` with a `grp_st` chain of names).
+    ///
+    /// Tolerant of one specific re-registration: the explicit `name`
+    /// may already exist (registered by the forward-reference pre-pass
+    /// in `process_blocks`). Same-body re-registration is a no-op;
+    /// different-body collisions are still errors. Pending-label
+    /// aliases must be fresh.
     fn process_equ(&mut self, source: &str, name: &str, body: &PToken) -> PreprocessorResult<()> {
         let body_text = body.text(source).trim().to_string();
-        let mut names: Vec<String> = std::mem::take(&mut self.pending_labels);
-        names.push(name.to_string());
-        for alias in names {
-            if self.text_macros.insert(alias.clone(), body_text.clone()).is_some() {
+        let pending: Vec<String> = std::mem::take(&mut self.pending_labels);
+        for alias in pending {
+            if self
+                .text_macros
+                .insert(alias.clone(), body_text.clone())
+                .is_some()
+            {
                 return Err(PreprocessorError::LabelRedefinition(alias));
             }
         }
-        Ok(())
+        match self.text_macros.insert(name.to_string(), body_text.clone()) {
+            None => Ok(()),
+            Some(prior) if prior == body_text => Ok(()),
+            Some(_) => Err(PreprocessorError::LabelRedefinition(name.to_string())),
+        }
     }
 
     /// Evaluate the FOR count expression, then unroll the body that many
@@ -324,9 +391,16 @@ impl<'p> Expander<'p> {
 
         // Walk leading identifiers. In pmars any identifier that isn't a
         // keyword/opcode/pseudo-op becomes a label; colons are allowed but
-        // optional. The accumulator stops when it sees an opcode, a
-        // pseudo-op name (ORG/END/PIN), or any non-label token.
+        // optional. Labels may use `&` to splice macro values into the name
+        // (e.g. inside a FOR loop, `a&i` becomes `a01`, `a02`, ...) — the
+        // accumulator handles these chains by macro-expanding each
+        // suffix and concatenating. Stops when it sees an opcode, a
+        // pseudo-op name (ORG/END/PIN), any non-label token, OR an
+        // identifier that resolves to a known macro (the macro body is
+        // the instruction text — see `vm5.red`'s `d&y` standalone-macro
+        // pattern).
         let mut idx = 0;
+        let mut macro_instruction_start: Option<usize> = None;
         loop {
             if idx >= sem_tokens.len() {
                 break;
@@ -334,24 +408,85 @@ impl<'p> Expander<'p> {
             let tok = &sem_tokens[idx];
             match tok.kind {
                 PTokenKind::Ident => {
-                    // Reserved pseudo-op names aren't labels — stop here so
-                    // the caller can dispatch to the pseudo-op handler.
                     let name = tok.text(source);
                     if is_pseudo_op_name(name) {
                         break;
                     }
-                    self.pending_labels.push(name.to_string());
+                    let start_idx = idx;
+                    let mut label = name.to_string();
                     idx += 1;
+                    // `&ident` concat suffixes: each subsequent ident is
+                    // looked up as a macro and its value appended. If the
+                    // suffix isn't a known macro, treat it as a literal
+                    // (matches pmars's `trav2` behaviour).
+                    while idx + 1 < sem_tokens.len()
+                        && sem_tokens[idx].kind == PTokenKind::Ampersand
+                        && sem_tokens[idx + 1].kind == PTokenKind::Ident
+                    {
+                        let suffix = sem_tokens[idx + 1].text(source);
+                        match self.lookup_macro(suffix) {
+                            Some(body) => label.push_str(body),
+                            None => label.push_str(suffix),
+                        }
+                        idx += 2;
+                    }
+                    // If the resolved name is itself a macro and there
+                    // are no more tokens after it, treat this ident as
+                    // the instruction (its expansion is the line body).
+                    // We don't trigger this when there are trailing
+                    // operand tokens — `LABEL mov a,b` is still a label
+                    // on a normal instruction even if LABEL happens to
+                    // collide with a macro name.
+                    if self.lookup_macro(&label).is_some() && idx == sem_tokens.len() {
+                        macro_instruction_start = Some(start_idx);
+                        break;
+                    }
+                    self.pending_labels.push(label);
                     // Consume a colon or comma if present — both are valid
                     // label separators per pmars.
-                    if let Some(next) = sem_tokens.get(idx) {
-                        if matches!(next.kind, PTokenKind::Colon | PTokenKind::Comma) {
-                            idx += 1;
-                        }
+                    if let Some(next) = sem_tokens.get(idx)
+                        && matches!(next.kind, PTokenKind::Colon | PTokenKind::Comma)
+                    {
+                        idx += 1;
                     }
                 }
                 _ => break,
             }
+        }
+
+        // If we found a standalone macro reference, expand its body
+        // directly into the line text. We don't go through
+        // `render_and_expand_tokens` because that wraps every macro
+        // expansion in `(...)` for safe expression nesting; here the
+        // body is a whole instruction (e.g. `spl 0,1`) and the parens
+        // would break opcode parsing.
+        if let Some(start) = macro_instruction_start {
+            // Re-resolve the chain name from the leading idents we
+            // already consumed.
+            let mut name = sem_tokens[start].text(source).to_string();
+            let mut k = start + 1;
+            while k + 1 < sem_tokens.len()
+                && sem_tokens[k].kind == PTokenKind::Ampersand
+                && sem_tokens[k + 1].kind == PTokenKind::Ident
+            {
+                let suffix = sem_tokens[k + 1].text(source);
+                match self.lookup_macro(suffix) {
+                    Some(body) => name.push_str(body),
+                    None => name.push_str(suffix),
+                }
+                k += 2;
+            }
+            let body = self.lookup_macro(&name).expect("macro existed").to_string();
+            let mut visit: Vec<String> = vec![name];
+            let mut text = String::with_capacity(body.len());
+            self.expand_text_into(&body, &mut visit, &mut text)?;
+            let labels = std::mem::take(&mut self.pending_labels);
+            self.output.push(ExpandedLine {
+                labels,
+                content: ExpandedContent::Instruction { text },
+                span,
+            });
+            return Ok(());
         }
 
         let rest = &sem_tokens[idx..];
@@ -395,15 +530,32 @@ impl<'p> Expander<'p> {
                             content: ExpandedContent::End { expr },
                             span,
                         });
+                        self.end_seen = true;
                         Ok(())
                     }
                     "PIN" => self.emit_pseudo_op_unary(source, rest, span, |expr| {
                         ExpandedContent::Pin { expr }
                     }),
-                    _ => Err(PreprocessorError::ExpressionError(format!(
-                        "Unknown instruction or pseudo-op: {}",
-                        name
-                    ))),
+                    _ => {
+                        // Macro-as-instruction (e.g. `d&y` after FOR
+                        // expansion in vm5.red): expand the macro body
+                        // and treat the result as the instruction text.
+                        if self.lookup_macro(name).is_some() {
+                            let text = self.render_and_expand_tokens(rest, source)?;
+                            let labels = std::mem::take(&mut self.pending_labels);
+                            self.output.push(ExpandedLine {
+                                labels,
+                                content: ExpandedContent::Instruction { text },
+                                span,
+                            });
+                            Ok(())
+                        } else {
+                            Err(PreprocessorError::ExpressionError(format!(
+                                "Unknown instruction or pseudo-op: {}",
+                                name
+                            )))
+                        }
+                    }
                 }
             }
             _ => Err(PreprocessorError::ExpressionError(format!(

@@ -347,17 +347,13 @@ impl NormalizedWarriorFile {
         semantic_tokens: &[PToken],
         first_non_label_idx: usize,
     ) -> LineKind {
-        // Look at the first significant token after labels
-        for token in &semantic_tokens[first_non_label_idx..] {
-            match token.kind {
-                PTokenKind::For => return LineKind::DirectiveFor,
-                PTokenKind::Rof => return LineKind::DirectiveRof,
-                PTokenKind::Equ => return LineKind::DirectiveEqu,
-                _ => return LineKind::CodeLike,
-            }
+        // Look at the first significant token after labels.
+        match semantic_tokens.get(first_non_label_idx).map(|t| t.kind) {
+            Some(PTokenKind::For) => LineKind::DirectiveFor,
+            Some(PTokenKind::Rof) => LineKind::DirectiveRof,
+            Some(PTokenKind::Equ) => LineKind::DirectiveEqu,
+            _ => LineKind::CodeLike,
         }
-
-        LineKind::CodeLike
     }
 
     fn calculate_span(&self, tokens: &[PToken], sem_end: usize) -> Span {

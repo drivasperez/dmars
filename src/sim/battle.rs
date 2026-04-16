@@ -139,15 +139,14 @@ impl Battle {
                 if !self.warriors[wid].is_alive() {
                     continue;
                 }
-                let was_alive = true;
                 let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
-                let _outcome = step(
+                step(
                     &mut self.core,
                     &mut self.warriors[wid],
                     &mut self.pspaces[wid],
                     pc,
                 );
-                if was_alive && !self.warriors[wid].is_alive() {
+                if !self.warriors[wid].is_alive() {
                     alive_count -= 1;
                 }
                 // pmars ends the round the instant fewer than two
