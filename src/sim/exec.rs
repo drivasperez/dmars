@@ -22,6 +22,7 @@
 
 use crate::sim::cell::{Cell, Mode, Modifier, Op};
 use crate::sim::core::Core;
+use crate::sim::pspace::PSpace;
 use crate::sim::warrior::Warrior;
 
 /// Outcome of a single cycle for the executing process.
@@ -128,7 +129,12 @@ fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
 }
 
 /// Execute one cycle for the given warrior, consuming `pc`.
-pub fn step(core: &mut Core, warrior: &mut Warrior, pc: u32) -> StepOutcome {
+pub fn step(
+    core: &mut Core,
+    warrior: &mut Warrior,
+    pspace: &mut PSpace,
+    pc: u32,
+) -> StepOutcome {
     let cs = core.size() as u32;
     let ir = core.get(pc);
     let a_op = eval_operand(core, pc, ir.a_mode(), ir.a, ir.a, ir.b);
@@ -272,12 +278,43 @@ pub fn step(core: &mut Core, warrior: &mut Warrior, pc: u32) -> StepOutcome {
             StepOutcome::Continue
         }
 
-        // PSPACE handled in M4 — for now, treat as NOP so warriors that
-        // happen to load LDP/STP at unreachable addresses don't crash.
-        Op::Ldp | Op::Stp => {
+        Op::Ldp => {
+            exec_ldp(core, pspace, modifier, &a_op, &b_op);
             warrior.push(next_pc);
             StepOutcome::Continue
         }
+        Op::Stp => {
+            exec_stp(pspace, modifier, &a_op, &b_op);
+            warrior.push(next_pc);
+            StepOutcome::Continue
+        }
+    }
+}
+
+/// LDP: load from pspace[index] into B-operand cell. Index source and
+/// destination field depend on the modifier (matches pmars sim.c).
+fn exec_ldp(core: &mut Core, pspace: &PSpace, modifier: Modifier, a: &Operand, b: &Operand) {
+    let mut dest = core.get(b.addr);
+    match modifier {
+        Modifier::A => dest.a = pspace.read(a.a_field),
+        Modifier::B | Modifier::F | Modifier::X | Modifier::I => {
+            dest.b = pspace.read(a.b_field);
+        }
+        Modifier::AB => dest.b = pspace.read(a.a_field),
+        Modifier::BA => dest.a = pspace.read(a.b_field),
+    }
+    core.set(b.addr, dest);
+}
+
+/// STP: store A-operand value into pspace[index]. Index from B-operand.
+fn exec_stp(pspace: &mut PSpace, modifier: Modifier, a: &Operand, b: &Operand) {
+    match modifier {
+        Modifier::A => pspace.write(b.a_field, a.a_field),
+        Modifier::B | Modifier::F | Modifier::X | Modifier::I => {
+            pspace.write(b.b_field, a.b_field);
+        }
+        Modifier::AB => pspace.write(b.b_field, a.a_field),
+        Modifier::BA => pspace.write(b.a_field, a.b_field),
     }
 }
 
@@ -448,18 +485,24 @@ mod tests {
     use crate::sim::core::Core;
     use crate::sim::warrior::Warrior;
 
-    fn one_warrior(source: &str, core_size: usize) -> (Core, Warrior) {
+    fn one_warrior(source: &str, core_size: usize) -> (Core, Warrior, PSpace) {
         let listing = assemble(source).unwrap();
         let mut core = Core::new(core_size);
         let loaded = core.load(&listing, 0, 100).unwrap();
         let warrior = Warrior::new(0, None, loaded, 64);
-        (core, warrior)
+        let pspace = PSpace::new((core_size / 16).max(1));
+        (core, warrior, pspace)
     }
 
-    fn run_to_death(core: &mut Core, warrior: &mut Warrior, max_cycles: u64) -> u64 {
+    fn run_to_death(
+        core: &mut Core,
+        warrior: &mut Warrior,
+        pspace: &mut PSpace,
+        max_cycles: u64,
+    ) -> u64 {
         for cycle in 0..max_cycles {
             let pc = warrior.pop().unwrap();
-            if step(core, warrior, pc) == StepOutcome::Died && !warrior.is_alive() {
+            if step(core, warrior, pspace, pc) == StepOutcome::Died && !warrior.is_alive() {
                 return cycle + 1;
             }
         }
@@ -468,18 +511,18 @@ mod tests {
 
     #[test]
     fn dat_dies_immediately() {
-        let (mut core, mut warrior) = one_warrior("DAT.F #0, #0\nEND\n", 8000);
+        let (mut core, mut warrior, mut pspace) = one_warrior("DAT.F #0, #0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        assert_eq!(step(&mut core, &mut warrior, pc), StepOutcome::Died);
+        assert_eq!(step(&mut core, &mut warrior, &mut pspace, pc), StepOutcome::Died);
         assert!(!warrior.is_alive());
     }
 
     #[test]
     fn imp_runs_forever_and_writes_self_forward() {
-        let (mut core, mut warrior) = one_warrior("MOV.I $0, $1\nEND\n", 8);
+        let (mut core, mut warrior, mut pspace) = one_warrior("MOV.I $0, $1\nEND\n", 8);
         for cycle in 0..16 {
             let pc = warrior.pop().unwrap();
-            let outcome = step(&mut core, &mut warrior, pc);
+            let outcome = step(&mut core, &mut warrior, &mut pspace, pc);
             assert_eq!(outcome, StepOutcome::Continue, "cycle {cycle}");
             // After the move, the next cell should also be a MOV.
             let next_pc = (pc + 1) % 8;
@@ -490,11 +533,11 @@ mod tests {
     #[test]
     fn jmp_loops_forever() {
         // JMP back to itself; warrior runs forever.
-        let (mut core, mut warrior) = one_warrior("JMP $0, $0\nEND\n", 8000);
+        let (mut core, mut warrior, mut pspace) = one_warrior("JMP $0, $0\nEND\n", 8000);
         for _ in 0..5 {
             let pc = warrior.pop().unwrap();
             assert_eq!(pc, 0);
-            assert_eq!(step(&mut core, &mut warrior, pc), StepOutcome::Continue);
+            assert_eq!(step(&mut core, &mut warrior, &mut pspace, pc), StepOutcome::Continue);
         }
     }
 
@@ -502,9 +545,9 @@ mod tests {
     fn spl_queues_continuation_then_fork() {
         // SPL.B $0, $0: queue order after one SPL is [pc+1, fork=pc].
         // Ordering matters because the FIFO determines what runs next.
-        let (mut core, mut warrior) = one_warrior("SPL.B $0, $0\nEND\n", 8000);
+        let (mut core, mut warrior, mut pspace) = one_warrior("SPL.B $0, $0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, pc);
+        step(&mut core, &mut warrior, &mut pspace, pc);
         assert_eq!(warrior.processes(), 2);
         // Continuation pops first.
         assert_eq!(warrior.pop(), Some(1));
@@ -525,8 +568,8 @@ mod tests {
         bomb DAT.F  #0, #0
             END
         ";
-        let (mut core, mut warrior) = one_warrior(source, 16);
-        let cycles = run_to_death(&mut core, &mut warrior, 200);
+        let (mut core, mut warrior, mut pspace) = one_warrior(source, 16);
+        let cycles = run_to_death(&mut core, &mut warrior, &mut pspace, 200);
         assert!(cycles > 0 && cycles < 200, "dwarf died in {cycles} cycles");
     }
 
@@ -537,9 +580,9 @@ mod tests {
             DAT.F  #0, #10
             END
         ";
-        let (mut core, mut warrior) = one_warrior(source, 8000);
+        let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, pc);
+        step(&mut core, &mut warrior, &mut pspace, pc);
         let target = core.get(1);
         assert_eq!(target.b, 15); // 10 + 5
         assert_eq!(target.a, 0); // unchanged
@@ -553,9 +596,9 @@ mod tests {
             DAT.F  #0, #5
             END
         ";
-        let (mut core, mut warrior) = one_warrior(source, 8000);
+        let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, pc);
+        step(&mut core, &mut warrior, &mut pspace, pc);
         // 5 == core[pc+1].b == 0? No. So next pc = 1.
         assert_eq!(warrior.pop().unwrap(), 1);
 
@@ -565,9 +608,9 @@ mod tests {
             DAT.F  #0, #5
             END
         ";
-        let (mut core, mut warrior) = one_warrior(source, 8000);
+        let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, pc);
+        step(&mut core, &mut warrior, &mut pspace, pc);
         // 5 == core[pc+2].b == 5? Yes, skip → next pc = 2.
         assert_eq!(warrior.pop().unwrap(), 2);
     }
@@ -581,9 +624,9 @@ mod tests {
             DAT.F #0, #5
             END
         ";
-        let (mut core, mut warrior) = one_warrior(source, 8000);
+        let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, pc);
+        step(&mut core, &mut warrior, &mut pspace, pc);
         // base cell at pc+2 had b=5, predec to 4, then MOV writes the
         // instruction to pc+2+4 = pc+6.
         assert_eq!(core.get(2).b, 4);

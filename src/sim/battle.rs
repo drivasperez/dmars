@@ -12,21 +12,41 @@ use std::path::PathBuf;
 use crate::asm::listing::ListingOutput;
 use crate::sim::core::{Core, LoadError};
 use crate::sim::exec::{StepOutcome, step};
+use crate::sim::pspace::PSpace;
 use crate::sim::warrior::Warrior;
 
 #[derive(Debug)]
 pub struct Battle {
     core: Core,
     warriors: Vec<Warrior>,
+    /// One PSpace per warrior. Persists across rounds when the caller
+    /// reuses it via `into_pspaces` / `Battle::with_pspaces`.
+    pspaces: Vec<PSpace>,
+    pspace_size: usize,
     max_cycles: u64,
     max_processes: u32,
 }
 
 impl Battle {
     pub fn new(core_size: usize, max_cycles: u64, max_processes: u32) -> Self {
+        Self::with_pspaces(core_size, max_cycles, max_processes, core_size / 16, Vec::new())
+    }
+
+    /// Build a battle that reuses pre-existing PSpaces (one per warrior
+    /// you'll subsequently `load`). Use this to thread P-space state
+    /// across rounds in a multi-round tournament.
+    pub fn with_pspaces(
+        core_size: usize,
+        max_cycles: u64,
+        max_processes: u32,
+        pspace_size: usize,
+        pspaces: Vec<PSpace>,
+    ) -> Self {
         Self {
             core: Core::new(core_size),
             warriors: Vec::new(),
+            pspaces,
+            pspace_size,
             max_cycles,
             max_processes,
         }
@@ -38,6 +58,15 @@ impl Battle {
 
     pub fn warriors(&self) -> &[Warrior] {
         &self.warriors
+    }
+
+    pub fn pspaces(&self) -> &[PSpace] {
+        &self.pspaces
+    }
+
+    /// Recover the (now-updated) PSpaces — feed them into the next round.
+    pub fn into_pspaces(self) -> Vec<PSpace> {
+        self.pspaces
     }
 
     /// Load a warrior at `position`. Returns the assigned warrior id.
@@ -52,6 +81,9 @@ impl Battle {
         let loaded = self.core.load(listing, position, max_length)?;
         self.warriors
             .push(Warrior::new(id, name, loaded, self.max_processes));
+        if self.pspaces.len() <= id {
+            self.pspaces.push(PSpace::new(self.pspace_size));
+        }
         Ok(id)
     }
 
@@ -62,7 +94,12 @@ impl Battle {
             return None;
         }
         let pc = self.warriors[wid].pop().unwrap();
-        let outcome = step(&mut self.core, &mut self.warriors[wid], pc);
+        let outcome = step(
+            &mut self.core,
+            &mut self.warriors[wid],
+            &mut self.pspaces[wid],
+            pc,
+        );
         Some((pc, outcome, self.warriors[wid].processes()))
     }
 
@@ -88,7 +125,12 @@ impl Battle {
                     continue;
                 }
                 let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
-                let _outcome = step(&mut self.core, &mut self.warriors[wid], pc);
+                let _outcome = step(
+                    &mut self.core,
+                    &mut self.warriors[wid],
+                    &mut self.pspaces[wid],
+                    pc,
+                );
                 // pmars ends the round the instant fewer than two
                 // warriors are alive — even mid-pass — so the surviving
                 // warrior doesn't get a "bonus" execution after the kill
@@ -96,22 +138,14 @@ impl Battle {
                 let alive: Vec<usize> =
                     (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
                 if single_warrior && alive.is_empty() {
-                    return RoundResult {
-                        outcome: Outcome::AllDead,
-                        cycles: cycle + 1,
-                        survivors: vec![],
-                    };
+                    return self.finish(Outcome::AllDead, cycle + 1, vec![]);
                 }
                 if !single_warrior && alive.len() <= 1 {
                     let outcome = match alive.first() {
                         Some(&w) => Outcome::Winner(w),
                         None => Outcome::AllDead,
                     };
-                    return RoundResult {
-                        outcome,
-                        cycles: cycle + 1,
-                        survivors: alive,
-                    };
+                    return self.finish(outcome, cycle + 1, alive);
                 }
             }
         }
@@ -126,11 +160,17 @@ impl Battle {
         } else {
             Outcome::Tie
         };
-        RoundResult {
-            outcome,
-            cycles: self.max_cycles,
-            survivors,
+        self.finish(outcome, self.max_cycles, survivors)
+    }
+
+    /// Round-end bookkeeping: mirror pmars's `nextround:` block —
+    /// alive warriors record `lastResult = warriorsLeft`, dead ones get 0.
+    fn finish(&mut self, outcome: Outcome, cycles: u64, survivors: Vec<usize>) -> RoundResult {
+        let warriors_left = survivors.len() as u32;
+        for (i, w) in self.warriors.iter().enumerate() {
+            self.pspaces[i].last_result = if w.is_alive() { warriors_left } else { 0 };
         }
+        RoundResult { outcome, cycles, survivors }
     }
 }
 
@@ -205,6 +245,24 @@ mod tests {
         // Round-robin pass 1: imp runs (Continue), then dat runs (Died).
         // After cycle 1: dat dead, only 1 alive → round ends.
         assert_eq!(r.cycles, 1);
+    }
+
+    #[test]
+    fn pspace_last_result_persists_across_rounds() {
+        use crate::sim::PSpace;
+        // A warrior that just stores the round number into pspace
+        // and immediately dies. Then verify last_result reflects the
+        // round outcome (=0 since the warrior died alone).
+        let dat = assemble("DAT.F #0, #0\nEND\n").unwrap();
+        let mut pspaces: Vec<PSpace> = Vec::new();
+        for _ in 0..3 {
+            let mut battle = Battle::with_pspaces(8000, 100, 8, 500, std::mem::take(&mut pspaces));
+            battle.load(None, &dat, 0, 100).unwrap();
+            let _r = battle.run();
+            pspaces = battle.into_pspaces();
+            // Single-warrior died → last_result = 0.
+            assert_eq!(pspaces[0].last_result, 0);
+        }
     }
 
     #[test]

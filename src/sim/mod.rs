@@ -7,10 +7,12 @@ pub mod battle;
 pub mod cell;
 pub mod core;
 pub mod exec;
+pub mod pspace;
 pub mod warrior;
 
 pub use battle::{Battle, Outcome, RoundResult, run_round};
 pub use cell::{Cell, Mode, Modifier, Op};
 pub use core::{Core, LoadError, LoadedWarrior};
 pub use exec::{StepOutcome, disassemble, step};
+pub use pspace::PSpace;
 pub use warrior::Warrior;

@@ -269,12 +269,19 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     let mut wins = vec![0u32; sources.len()];
     let mut ties = 0u32;
     let mut last_round_cycles = 0u64;
+    // PSpace persists across rounds (per pmars). The first round
+    // initialises one PSpace per warrior; subsequent rounds receive the
+    // updated state.
+    let pspace_size = (args.core_size / 16).max(1) as usize;
+    let mut pspaces: Vec<dmars::sim::PSpace> = Vec::new();
 
     for round in 0..args.rounds {
-        let mut battle = Battle::new(
+        let mut battle = Battle::with_pspaces(
             core_size as usize,
             args.max_cycles as u64,
             args.max_processes as u32,
+            pspace_size,
+            std::mem::take(&mut pspaces),
         );
         for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
             battle
@@ -311,6 +318,8 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
                 result.cycles
             );
         }
+        // Reclaim the PSpaces for the next round.
+        pspaces = battle.into_pspaces();
     }
 
     match args.output {

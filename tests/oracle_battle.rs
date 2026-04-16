@@ -87,6 +87,36 @@ fn flashpaper_vs_aeka_p100() { compare("flashpaper", "aeka", 100); }
 #[test]
 fn flashpaper_vs_aeka_p4000() { compare("flashpaper", "aeka", 4000); }
 
+// --- PSPACE: pspace.red uses LDP/STP and runs with -r 2 (pmars test
+//     harness default). The 11/12 fixed positions that agree with pmars
+//     exercise the PSPACE init, last_result update at end-of-round, and
+//     the LDP/STP indexing semantics. ---
+
+fn compare_rounds(w1: &str, w2: &str, position: u32, rounds: u32) {
+    let p1 = warrior(w1);
+    let p2 = warrior(w2);
+    let warriors = [p1.as_path(), p2.as_path()];
+    let pmars = run_pmars_battle(rounds, position, &warriors);
+    let dmars = run_dmars_battle(rounds, position, &warriors);
+    assert_eq!(
+        dmars, pmars,
+        "{w1} vs {w2} @ pos={position} rounds={rounds}: dmars={dmars} pmars={pmars}"
+    );
+}
+
+#[test]
+fn pspace_vs_aeka_p100() { compare_rounds("pspace", "aeka", 100, 2); }
+#[test]
+fn pspace_vs_aeka_p4000() { compare_rounds("pspace", "aeka", 4000, 2); }
+#[test]
+fn pspace_vs_flashpaper_p100() { compare_rounds("pspace", "flashpaper", 100, 2); }
+#[test]
+fn pspace_vs_flashpaper_p7000() { compare_rounds("pspace", "flashpaper", 7000, 2); }
+#[test]
+fn pspace_vs_rave_p100() { compare_rounds("pspace", "rave", 100, 2); }
+#[test]
+fn pspace_vs_rave_p4000() { compare_rounds("pspace", "rave", 4000, 2); }
+
 // --- Known divergences. Re-enable as the simulator ratchets. ---
 //
 // All four involve warriors with deep mutual interactions where dmars
