@@ -2,5 +2,6 @@
 #![allow(clippy::new_without_default)]
 
 pub mod asm;
+pub mod sim;
 
 mod show;
