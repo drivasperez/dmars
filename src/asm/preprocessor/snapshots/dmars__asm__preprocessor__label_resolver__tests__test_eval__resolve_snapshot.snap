@@ -1,7 +1,0 @@
----
-source: src/asm/preprocessor/label_resolver.rs
-expression: display
----
-[
-    "Error: Expression error: Unknown operator: &&",
-]

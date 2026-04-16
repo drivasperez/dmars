@@ -1,0 +1,36 @@
+//! Canonical assembled-warrior representation, shared between the internal
+//! pipeline and the pmars-oracle test harness. Shape mirrors pmars `-A`
+//! (ICWS'94 load-file) output: a numeric ORG, a flat list of instructions
+//! with modes/values, and any errors/warnings emitted during assembly.
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ListingOutput {
+    pub name: Option<String>,
+    pub author: Option<String>,
+    pub length: Option<usize>,
+    pub org: Option<OrgTarget>,
+    pub instructions: Vec<Instruction>,
+    pub warnings: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrgTarget {
+    /// pmars `-r 0` listing mode prints a symbolic target (usually `START`).
+    Symbolic(String),
+    /// pmars `-A` load-file mode prints a numeric target. This is what the
+    /// internal DMARS pipeline produces; the `Symbolic` variant exists only so
+    /// the test harness can parse either mode.
+    Numeric(i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instruction {
+    pub label: Option<String>,
+    pub opcode: String,
+    pub modifier: String,
+    pub a_mode: char,
+    pub a_value: i64,
+    pub b_mode: char,
+    pub b_value: i64,
+}

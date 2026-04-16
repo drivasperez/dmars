@@ -1,0 +1,433 @@
+//! Encoder: turn an `ExpandedProgram` into a `ListingOutput` matching the
+//! canonical pmars `-A` shape.
+//!
+//! Two linear passes:
+//!   1. walk every expanded line, assign each label an address (only
+//!      instruction lines advance the address counter).
+//!   2. walk again, parsing each instruction text into opcode + modifier +
+//!      two (mode, expression) operands. Expressions are evaluated against
+//!      the symbol table; label references resolve relative to the current
+//!      instruction's address (pmars does the same in `trav2`). The result
+//!      is normalised mod CORESIZE and then denormalised for display,
+//!      matching pmars's `disasm.c` formatting.
+
+use std::collections::HashMap;
+
+use crate::asm::{
+    listing::{Instruction, ListingOutput, OrgTarget},
+    preprocessor::{
+        evaluator::{self, EvalError, Symbols},
+        expander::{ExpandedContent, ExpandedLine, ExpandedProgram},
+    },
+};
+
+/// Assembler configuration. Matches pmars defaults.
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    pub core_size: i64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { core_size: 8000 }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EncodeError {
+    #[error("label redefinition: '{0}'")]
+    LabelRedefinition(String),
+    #[error("missing opcode in instruction: '{0}'")]
+    MissingOpcode(String),
+    #[error("evaluating expression '{expr}': {source}")]
+    Expression { expr: String, source: EvalError },
+}
+
+pub fn encode(program: &ExpandedProgram, config: Config) -> Result<ListingOutput, EncodeError> {
+    let symbols = collect_labels(program)?;
+    emit_listing(program, &symbols, config)
+}
+
+fn collect_labels(program: &ExpandedProgram) -> Result<HashMap<String, i64>, EncodeError> {
+    let mut symbols: HashMap<String, i64> = HashMap::new();
+    let mut address: i64 = 0;
+    for line in &program.lines {
+        for label in &line.labels {
+            if symbols.insert(label.clone(), address).is_some() {
+                return Err(EncodeError::LabelRedefinition(label.clone()));
+            }
+        }
+        if matches!(line.content, ExpandedContent::Instruction { .. }) {
+            address += 1;
+        }
+    }
+    Ok(symbols)
+}
+
+fn emit_listing(
+    program: &ExpandedProgram,
+    symbols: &HashMap<String, i64>,
+    config: Config,
+) -> Result<ListingOutput, EncodeError> {
+    let mut listing = ListingOutput::default();
+    let mut address: i64 = 0;
+
+    for line in &program.lines {
+        match &line.content {
+            ExpandedContent::Instruction { text } => {
+                let inst = encode_instruction(line, text, address, symbols, config)?;
+                listing.instructions.push(inst);
+                address += 1;
+            }
+            ExpandedContent::Org { expr } => {
+                let value = eval_absolute(expr, symbols, config)?;
+                listing.org = Some(OrgTarget::Numeric(value));
+            }
+            ExpandedContent::End { expr } => {
+                if let Some(expr_text) = expr {
+                    let value = eval_absolute(expr_text, symbols, config)?;
+                    // Per pmars: END's operand is an entry-point expression,
+                    // not a separate concept. It overrides any ORG set earlier.
+                    listing.org = Some(OrgTarget::Numeric(value));
+                }
+                break;
+            }
+            ExpandedContent::Pin { expr: _ } => {
+                // Not yet represented in ListingOutput — intentional no-op so
+                // warriors with PIN directives can still round-trip.
+            }
+        }
+    }
+
+    // pmars always emits an ORG line; omitting both ORG and END leaves the
+    // entry at address 0. Mirror that so warriors without directives
+    // round-trip identically.
+    if listing.org.is_none() && !listing.instructions.is_empty() {
+        listing.org = Some(OrgTarget::Numeric(0));
+    }
+
+    Ok(listing)
+}
+
+fn encode_instruction(
+    line: &ExpandedLine,
+    text: &str,
+    address: i64,
+    symbols: &HashMap<String, i64>,
+    config: Config,
+) -> Result<Instruction, EncodeError> {
+    let mut parsed = parse_instruction(text)?;
+
+    // Single-operand form. pmars (asm.c ~1304) shifts or zero-fills depending
+    // on opcode before evaluating, so we emulate that textually here.
+    if parsed.b_expr.trim().is_empty() {
+        fill_single_operand(&mut parsed);
+    }
+
+    let a_value = eval_relative(&parsed.a_expr, symbols, address, config)?;
+    let b_value = eval_relative(&parsed.b_expr, symbols, address, config)?;
+
+    let modifier = parsed
+        .modifier
+        .unwrap_or_else(|| default_modifier(&parsed.opcode, parsed.a_mode, parsed.b_mode).to_string())
+        .to_ascii_uppercase();
+
+    Ok(Instruction {
+        label: line.labels.first().cloned(),
+        opcode: parsed.opcode.to_ascii_uppercase(),
+        modifier,
+        a_mode: parsed.a_mode,
+        a_value,
+        b_mode: parsed.b_mode,
+        b_value,
+    })
+}
+
+/// Default second operand when source only supplies one. pmars's rules:
+///   * DAT: move the supplied operand into the B-field; A becomes `#0`.
+///   * JMP / SPL / NOP: B becomes `$0`.
+///   * Everything else: the assembler errors in pmars (`NOPERR`). We leave
+///     the fields empty-ish and let expression evaluation surface the issue.
+fn fill_single_operand(parsed: &mut ParsedInstruction) {
+    match parsed.opcode.to_ascii_uppercase().as_str() {
+        "DAT" => {
+            parsed.b_mode = parsed.a_mode;
+            parsed.b_expr = std::mem::take(&mut parsed.a_expr);
+            parsed.a_mode = '#';
+            parsed.a_expr = "0".to_string();
+        }
+        "JMP" | "SPL" | "NOP" => {
+            parsed.b_mode = '$';
+            parsed.b_expr = "0".to_string();
+        }
+        _ => {
+            // Leaving b_expr empty will trip the expression evaluator with
+            // a clear error — good enough until we wire up proper diagnostics.
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ParsedInstruction {
+    opcode: String,
+    modifier: Option<String>,
+    a_mode: char,
+    a_expr: String,
+    b_mode: char,
+    b_expr: String,
+}
+
+fn parse_instruction(text: &str) -> Result<ParsedInstruction, EncodeError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(EncodeError::MissingOpcode(text.to_string()));
+    }
+
+    // Opcode runs until '.', whitespace, or end of string.
+    let opcode_end = trimmed
+        .char_indices()
+        .find(|(_, c)| *c == '.' || c.is_ascii_whitespace())
+        .map(|(i, _)| i)
+        .unwrap_or(trimmed.len());
+    let opcode = trimmed[..opcode_end].to_string();
+    if opcode.is_empty() {
+        return Err(EncodeError::MissingOpcode(text.to_string()));
+    }
+    let mut rest = &trimmed[opcode_end..];
+
+    // Optional modifier: `.` then up to 2 alphabetic chars.
+    let modifier = if let Some(stripped) = rest.strip_prefix('.') {
+        let after_dot = stripped.trim_start();
+        let mod_end = after_dot
+            .char_indices()
+            .find(|(_, c)| !c.is_ascii_alphabetic())
+            .map(|(i, _)| i)
+            .unwrap_or(after_dot.len());
+        let modifier = after_dot[..mod_end].to_string();
+        rest = &after_dot[mod_end..];
+        Some(modifier)
+    } else {
+        None
+    };
+
+    let operands = rest.trim();
+    let (a_part, b_part) = split_top_level_comma(operands);
+    let (a_mode, a_expr) = split_mode_and_expr(a_part);
+    let (b_mode, b_expr) = if b_part.trim().is_empty() {
+        ('$', String::new())
+    } else {
+        split_mode_and_expr(b_part)
+    };
+
+    Ok(ParsedInstruction {
+        opcode,
+        modifier,
+        a_mode,
+        a_expr,
+        b_mode,
+        b_expr,
+    })
+}
+
+fn split_top_level_comma(s: &str) -> (&str, &str) {
+    let mut depth: i32 = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth <= 0 => return (&s[..i], &s[i + 1..]),
+            _ => {}
+        }
+    }
+    (s, "")
+}
+
+fn split_mode_and_expr(s: &str) -> (char, String) {
+    let trimmed = s.trim_start();
+    let mut chars = trimmed.chars();
+    if let Some(ch) = chars.next() {
+        if matches!(ch, '#' | '$' | '@' | '<' | '>' | '*' | '{' | '}') {
+            return (ch, chars.as_str().trim().to_string());
+        }
+    }
+    // No explicit mode sigil: direct (`$`) is the pmars default.
+    ('$', trimmed.trim().to_string())
+}
+
+/// Default-modifier rules per ICWS'94 (see pmars asm.c ~line 1374).
+fn default_modifier(opcode: &str, a_mode: char, b_mode: char) -> &'static str {
+    match opcode.to_ascii_uppercase().as_str() {
+        "DAT" | "NOP" => "F",
+        "MOV" | "CMP" | "SEQ" | "SNE" => {
+            if a_mode == '#' {
+                "AB"
+            } else if b_mode == '#' {
+                "B"
+            } else {
+                "I"
+            }
+        }
+        "ADD" | "SUB" | "MUL" | "DIV" | "MOD" => {
+            if a_mode == '#' {
+                "AB"
+            } else if b_mode == '#' {
+                "B"
+            } else {
+                "F"
+            }
+        }
+        "SLT" | "LDP" | "STP" => {
+            if a_mode == '#' {
+                "AB"
+            } else {
+                "B"
+            }
+        }
+        // JMP, JMZ, JMN, DJN, SPL, and anything else default to B.
+        _ => "B",
+    }
+}
+
+/// Normalise a signed value to the [0, core_size) range that pmars stores
+/// internally. Equivalent to `((value % core) + core) % core` in rust's
+/// defined-sign modulo.
+fn normalize(value: i64, core_size: i64) -> i64 {
+    let v = value % core_size;
+    if v < 0 {
+        v + core_size
+    } else {
+        v
+    }
+}
+
+/// Denormalise for display: values in the upper half of core are shown as
+/// their negative complement, matching pmars's `denormalize` macro.
+fn denormalize(value: i64, core_size: i64) -> i64 {
+    if value > core_size / 2 {
+        value - core_size
+    } else {
+        value
+    }
+}
+
+/// A relative label adapter: wraps a `HashMap<String, i64>` (which holds
+/// absolute label addresses) and subtracts the current line address so that
+/// label references in operands evaluate to displacements.
+struct RelativeSymbols<'a> {
+    absolute: &'a HashMap<String, i64>,
+    current_line: i64,
+}
+
+impl Symbols for RelativeSymbols<'_> {
+    fn resolve(&self, name: &str) -> Option<i64> {
+        self.absolute.get(name).map(|v| v - self.current_line)
+    }
+}
+
+fn eval_relative(
+    expr: &str,
+    symbols: &HashMap<String, i64>,
+    current_line: i64,
+    config: Config,
+) -> Result<i64, EncodeError> {
+    let rel = RelativeSymbols {
+        absolute: symbols,
+        current_line,
+    };
+    let raw = evaluator::evaluate(expr, &rel).map_err(|e| EncodeError::Expression {
+        expr: expr.to_string(),
+        source: e,
+    })?;
+    Ok(denormalize(normalize(raw, config.core_size), config.core_size))
+}
+
+fn eval_absolute(
+    expr: &str,
+    symbols: &HashMap<String, i64>,
+    config: Config,
+) -> Result<i64, EncodeError> {
+    let raw = evaluator::evaluate(expr, symbols).map_err(|e| EncodeError::Expression {
+        expr: expr.to_string(),
+        source: e,
+    })?;
+    Ok(normalize(raw, config.core_size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asm::preprocessor::{
+        block_builder::build_blocks, expander, lexer::Lexer, normalize::NormalizedWarriorFile,
+    };
+
+    fn assemble(source: &str) -> Result<ListingOutput, Box<dyn std::error::Error>> {
+        let mut lexer = Lexer::new(source);
+        lexer.lex_to_end()?;
+        let tokens = lexer.tokens();
+        let normalized = NormalizedWarriorFile::from_tokens(tokens.clone())?;
+        let blocks = build_blocks(&tokens, normalized.lines(), source)?;
+        let program = expander::expand(source, &blocks, &tokens, normalized.lines())?;
+        Ok(encode(&program, Config::default())?)
+    }
+
+    #[test]
+    fn simple_mov() {
+        let out = assemble("mov 1, 2\n").unwrap();
+        assert_eq!(out.instructions.len(), 1);
+        let i = &out.instructions[0];
+        assert_eq!(i.opcode, "MOV");
+        assert_eq!(i.modifier, "I"); // both direct, default MOV mod is I
+        assert_eq!(i.a_value, 1);
+        assert_eq!(i.b_value, 2);
+    }
+
+    #[test]
+    fn mov_with_immediate_sets_ab() {
+        let out = assemble("mov #1, 2\n").unwrap();
+        let i = &out.instructions[0];
+        assert_eq!(i.modifier, "AB");
+        assert_eq!(i.a_mode, '#');
+        assert_eq!(i.b_mode, '$');
+    }
+
+    #[test]
+    fn jmp_defaults_to_b() {
+        let out = assemble("jmp 0, 0\n").unwrap();
+        assert_eq!(out.instructions[0].modifier, "B");
+    }
+
+    #[test]
+    fn forward_label_reference() {
+        let out = assemble("jmp target\ntarget mov 0, 0\n").unwrap();
+        let jmp = &out.instructions[0];
+        assert_eq!(jmp.a_value, 1); // target is 1 instruction ahead
+    }
+
+    #[test]
+    fn backward_label_reference() {
+        let out = assemble("start mov 0, 0\njmp start\n").unwrap();
+        let jmp = &out.instructions[1];
+        assert_eq!(jmp.a_value, -1);
+    }
+
+    #[test]
+    fn end_sets_org() {
+        let out = assemble("start mov 0, 0\ndat 1, 1\nend start\n").unwrap();
+        assert_eq!(out.org, Some(OrgTarget::Numeric(0)));
+    }
+
+    #[test]
+    fn negative_value_denormalised() {
+        // dat #-42, #-42 — with core_size 8000 stored as 7958; pmars prints -42.
+        let out = assemble("dat #-42, #-42\n").unwrap();
+        assert_eq!(out.instructions[0].a_value, -42);
+        assert_eq!(out.instructions[0].b_value, -42);
+    }
+
+    #[test]
+    fn complex_expression_in_operand() {
+        let out = assemble("mov 1+2*3, (4-2)*5\n").unwrap();
+        assert_eq!(out.instructions[0].a_value, 7);
+        assert_eq!(out.instructions[0].b_value, 10);
+    }
+}

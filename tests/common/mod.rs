@@ -60,39 +60,7 @@ pub fn run_pmars_listing(warrior_path: &Path) -> String {
     combined
 }
 
-/// A single assembled instruction as pmars would emit it in `-r 0` mode.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Instruction {
-    pub label: Option<String>,
-    pub opcode: String,
-    pub modifier: String,
-    pub a_mode: char,
-    pub a_value: i64,
-    pub b_mode: char,
-    pub b_value: i64,
-}
-
-/// Parsed pmars listing. In `-A` (load-file) mode `name`/`author`/`length`
-/// stay `None` because pmars omits the human-readable header; we keep those
-/// fields around for forward compatibility with the `-r 0` mode.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ListingOutput {
-    pub name: Option<String>,
-    pub author: Option<String>,
-    pub length: Option<usize>,
-    pub org: Option<OrgTarget>,
-    pub instructions: Vec<Instruction>,
-    pub warnings: Vec<String>,
-    pub errors: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OrgTarget {
-    /// `-r 0` listing mode prints a symbolic target (usually `START`).
-    Symbolic(String),
-    /// `-A` load-file mode prints a numeric target.
-    Numeric(i64),
-}
+pub use dmars::asm::listing::{Instruction, ListingOutput, OrgTarget};
 
 /// Parse a pmars `-r 0` listing into a `ListingOutput`. Unknown lines are
 /// ignored; this is intentionally lenient so the parser remains useful on

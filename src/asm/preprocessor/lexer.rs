@@ -495,10 +495,13 @@ impl<'s> Lexer<'s> {
             b'|' => self.lex_or_or(),
             b'&' => self.lex_amp(),
             b'#' => self.lex_hash(),
-            b'+' | b'-' | b'*' | b'/' | b'%' => self.lex_one_char_op(),
+            // `$`, `{`, `}` are addressing-mode sigils in ICWS'94 — lexed as
+            // one-char Op, disambiguated from operators by position (caller
+            // inspects the first token of an operand).
+            b'+' | b'-' | b'*' | b'/' | b'%' | b'$' | b'{' | b'}' => self.lex_one_char_op(),
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.lex_ident(),
             b if b.is_ascii_digit() => self.lex_number(),
-            _ => panic!("Unexpected character: {}", self.peek().unwrap() as char),
+            other => return Err(PreprocessorError::UnexpectedChar(other as char)),
         }
     }
 
