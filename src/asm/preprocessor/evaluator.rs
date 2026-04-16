@@ -11,9 +11,9 @@
 
 use std::collections::HashMap;
 
-use crate::assembler::arith_eval::ArithmeticEvaluator;
-use crate::assembler::error::ArithmeticError;
-use crate::assembler::lexer::Lexer;
+use crate::asm::arith::eval::ArithmeticEvaluator;
+use crate::asm::arith::error::ArithmeticError;
+use crate::asm::arith::lexer::Lexer;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EvalError {

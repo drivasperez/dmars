@@ -1,4 +1,4 @@
-use crate::assembler::types::LineInfo;
+use crate::asm::arith::types::LineInfo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TokenKind {

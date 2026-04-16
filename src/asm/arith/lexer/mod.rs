@@ -1,4 +1,4 @@
-use crate::assembler::error::ParserError;
+use crate::asm::arith::error::ParserError;
 mod jump_table;
 mod token;
 

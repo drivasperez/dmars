@@ -26,7 +26,7 @@
 //! ## Examples
 //! ```
 //! use dmars::ArithmeticEvaluator;
-//! use dmars::assembler::lexer::{Lexer};
+//! use dmars::asm::arith::lexer::Lexer;
 //!
 //! // Basic arithmetic
 //! let source = "2 + 3 * 4";
@@ -68,8 +68,8 @@
 
 use std::fmt;
 
-use crate::assembler::error::{ArithmeticError, EvalError, ParserError};
-use crate::assembler::lexer::{Token, TokenKind};
+use crate::asm::arith::error::{ArithmeticError, EvalError, ParserError};
+use crate::asm::arith::lexer::{Token, TokenKind};
 
 /// A stateless arithmetic expression evaluator.
 ///
@@ -476,7 +476,7 @@ impl<'a> ExpressionParser<'a> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::assembler::lexer::Lexer;
+    use crate::asm::arith::lexer::Lexer;
 
     fn parse_test_instructions(input: &str) -> Vec<Instruction> {
         let tokens = Lexer::lex(input).unwrap();

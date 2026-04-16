@@ -1,4 +1,4 @@
-use crate::assembler::lexer::Token;
+use crate::asm::arith::lexer::Token;
 use thiserror::Error;
 
 #[derive(Debug, PartialEq, Eq, Error, Clone)]

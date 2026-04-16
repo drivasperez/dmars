@@ -1,4 +1,4 @@
-use crate::assembler::{
+use crate::asm::arith::{
     error::ParserError,
     lexer::{Token, TokenKind},
 };
