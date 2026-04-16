@@ -1,4 +1,3 @@
-pub mod arith;
 mod cursor;
 pub mod encoder;
 pub mod listing;
@@ -30,12 +29,13 @@ pub fn assemble_with(
     let tokens = lexer.tokens();
     let normalized = preprocessor::normalize::NormalizedWarriorFile::from_tokens(tokens.clone())?;
     let blocks = preprocessor::block_builder::build_blocks(&tokens, normalized.lines(), source)?;
-    let program = preprocessor::expander::expand_with_macros(
+    let predefined = config.predefined();
+    let program = preprocessor::expander::expand_with_predefined(
         source,
         &blocks,
         &tokens,
         normalized.lines(),
-        config.predefined_macros(),
+        &predefined,
     )?;
     Ok(encoder::encode(&program, config)?)
 }

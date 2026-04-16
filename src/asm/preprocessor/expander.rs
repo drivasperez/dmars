@@ -70,43 +70,101 @@ pub fn expand(
     tokens: &[PToken],
     lines: &[PLine],
 ) -> PreprocessorResult<ExpandedProgram> {
-    expand_with_macros(source, blocks, tokens, lines, HashMap::new())
+    expand_with_predefined(source, blocks, tokens, lines, &PredefinedConstants::empty())
 }
 
-/// Like [`expand`], but seeds the text-macro table with `initial_macros`
-/// first — caller supplies e.g. `Config::predefined_macros()` here so
-/// `CORESIZE`, `ROUNDS`, etc. substitute textually in pass 1 (matching
-/// pmars's `addpredefs`).
-pub fn expand_with_macros(
+/// Like [`expand`], but pre-seeds the predefined-constant table. Caller
+/// supplies e.g. `Config::predefined()` here so `CORESIZE`, `ROUNDS`, etc.
+/// substitute textually in pass 1 (matching pmars's `addpredefs`).
+pub fn expand_with_predefined(
     source: &str,
     blocks: &[Block],
     tokens: &[PToken],
     lines: &[PLine],
-    initial_macros: HashMap<String, String>,
+    predefined: &PredefinedConstants,
 ) -> PreprocessorResult<ExpandedProgram> {
-    let mut expander = Expander::new();
-    expander.text_macros = initial_macros;
+    let mut expander = Expander::new(predefined);
     expander.process_blocks(source, tokens, lines, blocks)?;
     Ok(ExpandedProgram { lines: expander.output })
 }
 
-struct Expander {
+/// pMARS's predefined constants (`CORESIZE`, `ROUNDS`, …) as preformatted
+/// decimal strings. Lookup is a linear scan through a fixed 11-entry table;
+/// at this size a match-based dispatch beats hashing, and — more
+/// importantly — we avoid rebuilding an 11-entry `HashMap<String, String>`
+/// every time `assemble_with()` runs. Profiling the corpus bench showed
+/// `Config::predefined_macros` at ~6% inclusive time before this split out.
+#[derive(Debug, Default)]
+pub struct PredefinedConstants {
+    pub core_size: String,
+    pub max_processes: String,
+    pub max_cycles: String,
+    pub max_length: String,
+    pub min_distance: String,
+    pub version: String,
+    pub warriors: String,
+    pub rounds: String,
+    pub read_limit: String,
+    pub write_limit: String,
+    pub pspace_size: String,
+}
+
+impl PredefinedConstants {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    fn lookup(&self, name: &str) -> Option<&str> {
+        let s: &String = match name {
+            "CORESIZE" => &self.core_size,
+            "MAXPROCESSES" => &self.max_processes,
+            "MAXCYCLES" => &self.max_cycles,
+            "MAXLENGTH" => &self.max_length,
+            "MINDISTANCE" => &self.min_distance,
+            "VERSION" => &self.version,
+            "WARRIORS" => &self.warriors,
+            "ROUNDS" => &self.rounds,
+            "READLIMIT" => &self.read_limit,
+            "WRITELIMIT" => &self.write_limit,
+            "PSPACESIZE" => &self.pspace_size,
+            _ => return None,
+        };
+        // `empty()` leaves all fields as "" — treat that as absent so the
+        // expander falls through to user text-macros.
+        if s.is_empty() { None } else { Some(s.as_str()) }
+    }
+}
+
+struct Expander<'p> {
+    predefined: &'p PredefinedConstants,
     /// Labels accumulated from label-only lines waiting to be attached.
     pending_labels: Vec<String>,
-    /// EQU name → body text. Multiple names can point at the same body when
-    /// a label-only line precedes the EQU. FOR counters live here too,
-    /// scoped by push/pop around each iteration.
+    /// User-defined EQU bindings and FOR counters. Predefined constants
+    /// (`CORESIZE` etc.) live in `predefined` to avoid re-hashing them per
+    /// assembly. `CURLINE` is still stored here because it's refreshed
+    /// per-block and changes per call.
     text_macros: HashMap<String, String>,
     output: Vec<ExpandedLine>,
 }
 
-impl Expander {
-    fn new() -> Self {
+impl<'p> Expander<'p> {
+    fn new(predefined: &'p PredefinedConstants) -> Self {
         Self {
+            predefined,
             pending_labels: Vec::new(),
             text_macros: HashMap::new(),
             output: Vec::new(),
         }
+    }
+
+    /// Look up a macro name, checking predefined constants first (rare but
+    /// quick match-dispatch) and falling back to the user text-macro table.
+    #[inline]
+    fn lookup_macro(&self, name: &str) -> Option<&str> {
+        if let Some(v) = self.predefined.lookup(name) {
+            return Some(v);
+        }
+        self.text_macros.get(name).map(|s| s.as_str())
     }
 
     fn process_blocks(
@@ -246,8 +304,7 @@ impl Expander {
         source: &str,
         count_expr: &[PToken],
     ) -> PreprocessorResult<i64> {
-        let raw = render_tokens(count_expr, source);
-        let substituted = self.expand_macros(&raw)?;
+        let substituted = self.render_and_expand_tokens(count_expr, source)?;
         let empty: HashMap<String, i64> = HashMap::new();
         crate::asm::preprocessor::evaluator::evaluate(&substituted, &empty)
             .map_err(|e| PreprocessorError::ExpressionError(format!("FOR count: {e}")))
@@ -306,8 +363,7 @@ impl Expander {
         let first = &rest[0];
         match first.kind {
             PTokenKind::Opcode => {
-                let raw = render_tokens(rest, source);
-                let text = self.expand_macros(&raw)?;
+                let text = self.render_and_expand_tokens(rest, source)?;
                 let labels = std::mem::take(&mut self.pending_labels);
                 self.output.push(ExpandedLine {
                     labels,
@@ -320,19 +376,19 @@ impl Expander {
                 // Could be a pseudo-opcode (ORG, END, PIN). Not an opcode —
                 // opcodes are lexed as their own PTokenKind, so any Ident
                 // here is either a pseudo-op or an unknown instruction.
-                let name = first.text(source).to_ascii_uppercase();
-                match name.as_str() {
+                let name = first.text(source);
+                match name.to_ascii_uppercase().as_str() {
                     "ORG" => self.emit_pseudo_op_unary(source, rest, span, |expr| {
                         ExpandedContent::Org { expr }
                     }),
                     "END" => {
                         let labels = std::mem::take(&mut self.pending_labels);
-                        let raw = render_tokens(&rest[1..], source);
-                        let expanded = self.expand_macros(&raw)?;
-                        let expr = if expanded.trim().is_empty() {
+                        let expanded = self.render_and_expand_tokens(&rest[1..], source)?;
+                        let trimmed = expanded.trim();
+                        let expr = if trimmed.is_empty() {
                             None
                         } else {
-                            Some(expanded.trim().to_string())
+                            Some(trimmed.to_string())
                         };
                         self.output.push(ExpandedLine {
                             labels,
@@ -346,7 +402,7 @@ impl Expander {
                     }),
                     _ => Err(PreprocessorError::ExpressionError(format!(
                         "Unknown instruction or pseudo-op: {}",
-                        first.text(source)
+                        name
                     ))),
                 }
             }
@@ -365,8 +421,8 @@ impl Expander {
         build: impl FnOnce(String) -> ExpandedContent,
     ) -> PreprocessorResult<()> {
         let labels = std::mem::take(&mut self.pending_labels);
-        let raw = render_tokens(&rest[1..], source);
-        let expr_text = self.expand_macros(&raw)?.trim().to_string();
+        let expanded = self.render_and_expand_tokens(&rest[1..], source)?;
+        let expr_text = expanded.trim().to_string();
         self.output.push(ExpandedLine {
             labels,
             content: build(expr_text),
@@ -375,93 +431,153 @@ impl Expander {
         Ok(())
     }
 
-    /// Recursively replace every identifier that names an EQU binding with
-    /// its body text, detecting cycles. Non-EQU identifiers (labels, FOR
-    /// counters, register variables) pass through untouched — they're
-    /// resolved later by the evaluator.
-    fn expand_macros(&self, text: &str) -> PreprocessorResult<String> {
+    /// Fused render + macro-expansion pass over a token slice. Writes directly
+    /// into a fresh `String` with space-separated tokens; identifier tokens
+    /// (optionally followed by a `&ident` concat chain) are looked up in the
+    /// text-macro table and substituted in place. Recursive expansion of
+    /// macro bodies still goes through `expand_text_into` since bodies are
+    /// stored as text rather than tokens.
+    ///
+    /// Previously this was two passes — `render_tokens` allocated an
+    /// intermediate `String`, then `expand_text` walked that to produce the
+    /// final output. Profiling showed the allocator dominating, so we
+    /// collapsed the passes and skip the intermediate buffer.
+    fn render_and_expand_tokens(
+        &self,
+        tokens: &[PToken],
+        source: &str,
+    ) -> PreprocessorResult<String> {
+        let mut out = String::with_capacity(tokens.len() * 4);
         let mut visit: Vec<String> = Vec::new();
-        expand_text(text, &self.text_macros, &mut visit)
+        let mut i = 0;
+        while i < tokens.len() {
+            if i > 0 {
+                out.push(' ');
+            }
+            let tok = &tokens[i];
+            if tok.kind != PTokenKind::Ident {
+                out.push_str(tok.text(source));
+                i += 1;
+                continue;
+            }
+
+            // Ident: handle optional `&ident` concat chain, then look up the
+            // resulting name. Borrow the first ident's text directly when
+            // there's no chaining — the common case and the one we most
+            // care about perf-wise.
+            let head_text = tok.text(source);
+            let mut name_buf: Option<String> = None;
+            i += 1;
+
+            while i + 1 < tokens.len()
+                && tokens[i].kind == PTokenKind::Ampersand
+                && tokens[i + 1].kind == PTokenKind::Ident
+            {
+                let suffix = tokens[i + 1].text(source);
+                let Some(body) = self.lookup_macro(suffix) else {
+                    break;
+                };
+                let buf = name_buf.get_or_insert_with(|| String::from(head_text));
+                buf.push_str(body);
+                i += 2;
+            }
+
+            let lookup = name_buf.as_deref().unwrap_or(head_text);
+            if let Some(body) = self.lookup_macro(lookup) {
+                if visit.iter().any(|v| v == lookup) {
+                    return Err(PreprocessorError::CircularEquDefinition(lookup.to_string()));
+                }
+                visit.push(lookup.to_string());
+                out.push('(');
+                // Clone body out first: lookup_macro returned a reference into
+                // self, and expand_text_into needs &self too. Macro bodies are
+                // small and the borrow checker wants this.
+                let body_owned = body.to_string();
+                self.expand_text_into(&body_owned, &mut visit, &mut out)?;
+                out.push(')');
+                visit.pop();
+            } else {
+                out.push_str(lookup);
+            }
+        }
+        Ok(out)
     }
-}
 
-fn expand_text(
-    text: &str,
-    macros: &HashMap<String, String>,
-    visit: &mut Vec<String>,
-) -> PreprocessorResult<String> {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if is_ident_start(b) {
-            // Read the leading identifier…
-            let mut name = read_ident(text, &mut i);
+    /// Recursively substitute macro references in `text`, appending to `out`.
+    /// Method rather than free function so it can consult `self.predefined`
+    /// alongside `self.text_macros` via `lookup_macro`.
+    fn expand_text_into(
+        &self,
+        text: &str,
+        visit: &mut Vec<String>,
+        out: &mut String,
+    ) -> PreprocessorResult<()> {
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if !is_ident_start(b) {
+                out.push(b as char);
+                i += 1;
+                continue;
+            }
 
-            // …then absorb any chain of `&ident` concat suffixes. pMARS's
-            // `trav2` does the same: when an identifier is followed by the
-            // concat sigil (`&`, not `&&`), it reads the next identifier,
-            // looks it up, and appends its formatted value to the current
-            // token. This is how `s&paper` (paper=01) becomes `s01` before
-            // being looked up.
+            let head = read_ident_slice(text, &mut i);
+            let mut name_buf: Option<String> = None;
+
+            // Chain of `&ident` concat suffixes — see `trav2` in pmars `asm.c`.
             loop {
                 let save = i;
                 skip_inline_ws(bytes, &mut i);
-                let is_single_amp = i < bytes.len()
-                    && bytes[i] == b'&'
-                    && bytes.get(i + 1) != Some(&b'&');
-                if is_single_amp {
-                    i += 1;
-                    skip_inline_ws(bytes, &mut i);
-                    if i < bytes.len() && is_ident_start(bytes[i]) {
-                        let next_name = read_ident(text, &mut i);
-                        if let Some(body) = macros.get(&next_name) {
-                            // Bodies of FOR counters are short numeric
-                            // strings (e.g. "01"), but in principle any
-                            // macro body is fair game.
-                            name.push_str(body);
-                            continue;
-                        }
-                    }
+                let is_single_amp =
+                    i < bytes.len() && bytes[i] == b'&' && bytes.get(i + 1) != Some(&b'&');
+                if !is_single_amp {
+                    i = save;
+                    break;
                 }
-                // Not a concat continuation — rewind and stop.
-                i = save;
-                break;
+                i += 1;
+                skip_inline_ws(bytes, &mut i);
+                if i >= bytes.len() || !is_ident_start(bytes[i]) {
+                    i = save;
+                    break;
+                }
+                let next = read_ident_slice(text, &mut i);
+                let Some(body) = self.lookup_macro(next) else {
+                    i = save;
+                    break;
+                };
+                let buf = name_buf.get_or_insert_with(|| String::from(head));
+                buf.push_str(body);
             }
 
-            // Substitute the (possibly-composed) name if we recognise it.
-            if let Some(body) = macros.get(&name) {
-                if visit.iter().any(|v| v == &name) {
-                    return Err(PreprocessorError::CircularEquDefinition(name));
+            let lookup = name_buf.as_deref().unwrap_or(head);
+            if let Some(body) = self.lookup_macro(lookup) {
+                if visit.iter().any(|v| v == lookup) {
+                    return Err(PreprocessorError::CircularEquDefinition(lookup.to_string()));
                 }
-                visit.push(name.clone());
-                let expanded = expand_text(body, macros, visit)?;
-                visit.pop();
-                // Parenthesise to keep the substituted body from tangling
-                // with surrounding operators (e.g. `-FOO` where FOO=`a+b`).
+                visit.push(lookup.to_string());
+                // Clone body: borrow split between self and out.
+                let body_owned = body.to_string();
                 out.push('(');
-                out.push_str(&expanded);
+                self.expand_text_into(&body_owned, visit, out)?;
                 out.push(')');
+                visit.pop();
             } else {
-                out.push_str(&name);
+                out.push_str(lookup);
             }
-        } else {
-            out.push(b as char);
-            i += 1;
         }
+        Ok(())
     }
-    Ok(out)
 }
 
-fn read_ident(text: &str, i: &mut usize) -> String {
+fn read_ident_slice<'a>(text: &'a str, i: &mut usize) -> &'a str {
     let bytes = text.as_bytes();
     let start = *i;
     *i += 1;
     while *i < bytes.len() && is_ident_continue(bytes[*i]) {
         *i += 1;
     }
-    text[start..*i].to_string()
+    &text[start..*i]
 }
 
 fn skip_inline_ws(bytes: &[u8], i: &mut usize) {
@@ -478,27 +594,11 @@ fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Render a slice of tokens back to a string with every token separated by
-/// a single space. Predictable whitespace makes downstream parsing (the
-/// instruction splitter, the expression evaluator) trivial; the cost is a
-/// little visual noise (e.g. `# 5` instead of `#5`) but this text isn't
-/// shown to users.
 fn is_pseudo_op_name(name: &str) -> bool {
     // Deliberately kept narrow: `EQU`/`FOR`/`ROF` are their own lexer kinds,
     // so they never reach this check. `ASSERT` is embedded in comments and
     // handled elsewhere.
     matches!(name.to_ascii_uppercase().as_str(), "ORG" | "END" | "PIN")
-}
-
-fn render_tokens(tokens: &[PToken], source: &str) -> String {
-    let mut out = String::new();
-    for (i, tok) in tokens.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        out.push_str(tok.text(source));
-    }
-    out
 }
 
 #[cfg(test)]

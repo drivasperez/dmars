@@ -62,26 +62,25 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Snapshot the config as a text-macro table, matching pmars's
-    /// `addpredefs`: each predefined constant is an `RTEXT` symbol whose
-    /// body is the decimal representation of its value, so it gets
-    /// substituted in pass 1 like any EQU. This keeps them out of the
-    /// label table, where they would otherwise be (incorrectly) treated
-    /// as addresses and relativised against the current line.
-    pub fn predefined_macros(&self) -> HashMap<String, String> {
-        let mut m = HashMap::new();
-        m.insert("CORESIZE".to_string(), self.core_size.to_string());
-        m.insert("MAXPROCESSES".to_string(), self.max_processes.to_string());
-        m.insert("MAXCYCLES".to_string(), self.max_cycles.to_string());
-        m.insert("MAXLENGTH".to_string(), self.max_length.to_string());
-        m.insert("MINDISTANCE".to_string(), self.min_distance.to_string());
-        m.insert("VERSION".to_string(), self.version.to_string());
-        m.insert("WARRIORS".to_string(), self.warriors.to_string());
-        m.insert("ROUNDS".to_string(), self.rounds.to_string());
-        m.insert("READLIMIT".to_string(), self.read_limit.to_string());
-        m.insert("WRITELIMIT".to_string(), self.write_limit.to_string());
-        m.insert("PSPACESIZE".to_string(), self.pspace_size.to_string());
-        m
+    /// Snapshot the config as a `PredefinedConstants` — the predefined
+    /// constants pmars's `addpredefs` exposes, but stored as a compact
+    /// fixed-shape struct rather than a HashMap so we don't rebuild it on
+    /// every assembly.
+    pub fn predefined(&self) -> crate::asm::preprocessor::expander::PredefinedConstants {
+        use crate::asm::preprocessor::expander::PredefinedConstants;
+        PredefinedConstants {
+            core_size: self.core_size.to_string(),
+            max_processes: self.max_processes.to_string(),
+            max_cycles: self.max_cycles.to_string(),
+            max_length: self.max_length.to_string(),
+            min_distance: self.min_distance.to_string(),
+            version: self.version.to_string(),
+            warriors: self.warriors.to_string(),
+            rounds: self.rounds.to_string(),
+            read_limit: self.read_limit.to_string(),
+            write_limit: self.write_limit.to_string(),
+            pspace_size: self.pspace_size.to_string(),
+        }
     }
 }
 

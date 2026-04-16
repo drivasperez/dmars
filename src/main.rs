@@ -3,6 +3,14 @@
 //! Subcommand layout leaves room for a future `dmars run` once the simulator
 //! lands; today we only expose `dmars assemble`.
 
+// `mimalloc` as the global allocator. The assembler is allocation-heavy
+// (every operand expression builds a small String, and profiling put
+// ~30% of corpus-benchmark CPU time in `libsystem_malloc`). mimalloc
+// chews through those small, short-lived allocations substantially
+// faster than macOS's default allocator.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;

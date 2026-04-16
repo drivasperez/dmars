@@ -6,15 +6,12 @@ edition = "2024"
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
 memchr = "2.7.5"
+mimalloc = { version = "0.1", default-features = false }
 thiserror = "2.0.15"
 
 [dev-dependencies]
 criterion = { version = "0.7", features = ["html_reports"] }
 insta = { version = "1.43.1", features = ["yaml"] }
-
-[[bench]]
-name = "arithmetic_eval"
-harness = false
 
 [[bench]]
 name = "ptoken_lexer"
@@ -27,3 +24,8 @@ harness = false
 [[bench]]
 name = "pipeline_stages"
 harness = false
+
+# Debug info in release builds makes `samply` / `cargo flamegraph` / Instruments
+# produce symbolic traces without disabling any optimisations.
+[profile.release]
+debug = "line-tables-only"

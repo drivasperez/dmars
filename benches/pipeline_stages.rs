@@ -12,6 +12,9 @@
 //!
 //! Run with `cargo bench --bench pipeline_stages`.
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
@@ -61,6 +64,7 @@ fn stage_benches(c: &mut Criterion) {
             })
         });
 
+        let predefined = config.predefined();
         group.bench_with_input(BenchmarkId::new("expand", name), source, |b, s| {
             b.iter(|| {
                 let mut lex = Lexer::new(black_box(s));
@@ -68,12 +72,12 @@ fn stage_benches(c: &mut Criterion) {
                 let tokens = lex.tokens();
                 let norm = NormalizedWarriorFile::from_tokens(tokens.clone()).unwrap();
                 let blocks = build_blocks(&tokens, norm.lines(), s).unwrap();
-                expander::expand_with_macros(
+                expander::expand_with_predefined(
                     s,
                     &blocks,
                     &tokens,
                     norm.lines(),
-                    config.predefined_macros(),
+                    &predefined,
                 )
                 .unwrap()
             })
