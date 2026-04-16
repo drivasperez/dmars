@@ -194,10 +194,14 @@ impl Cell {
         }
     }
 
-    /// Initial-core fill: `DAT.F #0, #0` (matches pmars `INITIALINST`).
+    /// Initial-core fill: `DAT.F $0, $0` — both modes are DIRECT, matching
+    /// pmars's `INITIALINST` (set in `pmars.c`:165–167 via `A_mode = B_mode
+    /// = DIRECT`). Notably *not* `#0, #0`: warriors that compare against
+    /// uninitialised cells with CMP.I distinguish on mode (e.g. validate's
+    /// "core initialization" probe at `cmp start-1, t26`).
     pub const INITIAL: Self = Self {
         op: ((Op::Dat as u8) << 3) | (Modifier::F as u8),
-        modes: ((Mode::Immediate as u8) << 4) | (Mode::Immediate as u8),
+        modes: ((Mode::Direct as u8) << 4) | (Mode::Direct as u8),
         a: 0,
         b: 0,
     };
@@ -285,12 +289,12 @@ mod tests {
     }
 
     #[test]
-    fn initial_is_dat_f_zero_zero() {
+    fn initial_is_dat_f_direct_zero_zero() {
         let c = Cell::INITIAL;
         assert_eq!(c.op(), Op::Dat);
         assert_eq!(c.modifier(), Modifier::F);
-        assert_eq!(c.a_mode(), Mode::Immediate);
-        assert_eq!(c.b_mode(), Mode::Immediate);
+        assert_eq!(c.a_mode(), Mode::Direct);
+        assert_eq!(c.b_mode(), Mode::Direct);
         assert_eq!(c.a, 0);
         assert_eq!(c.b, 0);
     }

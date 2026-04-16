@@ -263,7 +263,13 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
         sources.push((path.clone(), listing));
     }
 
-    let positions = resolve_positions(&sources, core_size, args.min_distance, &args.positions)?;
+    let per_round_positions = resolve_positions(
+        &sources,
+        core_size,
+        args.min_distance,
+        &args.positions,
+        args.rounds as u32,
+    )?;
 
     // Tally: per-warrior wins, plus a tie counter.
     let mut wins = vec![0u32; sources.len()];
@@ -276,6 +282,7 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     let mut pspaces: Vec<dmars::sim::PSpace> = Vec::new();
 
     for round in 0..args.rounds {
+        let positions = &per_round_positions[round as usize];
         let mut battle = Battle::with_pspaces(
             core_size as usize,
             args.max_cycles as u64,
@@ -301,7 +308,8 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
             return run_trace(battle, &sources, args.trace_cells, args.max_cycles as u64);
         }
 
-        let result = battle.run();
+        let starter = (round as usize) % sources.len();
+        let result = battle.run_from(starter);
         last_round_cycles = result.cycles;
         match result.outcome {
             Outcome::Winner(w) => wins[w] += 1,
@@ -330,24 +338,52 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     Ok(())
 }
 
+/// Compute warrior starting positions for each round.
+///
+/// For a 2-warrior battle, mirrors pmars's `-F`/seed-driven flow: round 1
+/// pins warrior 1 at the supplied `--position`, subsequent rounds
+/// derive its position from the Park-Miller LCG just like
+/// `simulator1()` does. This is what makes a `dmars run -r N --position
+/// X` invocation diff bit-for-bit against `pmars -b -r N -F X`.
+///
+/// For 1 warrior, position is always 0. For 3+ warriors, falls back to
+/// pinning every round to the same overrides (the multi-warrior posit/
+/// npos algorithms aren't ported yet — see pmars `pos.c`).
 fn resolve_positions(
     sources: &[(PathBuf, ListingOutput)],
     core_size: u32,
     min_distance: i64,
     overrides: &[i64],
-) -> Result<Vec<u32>, RunError> {
-    let mut positions = Vec::with_capacity(sources.len());
-    for (i, _) in sources.iter().enumerate() {
-        let pos = if let Some(p) = overrides.get(i) {
-            p.rem_euclid(core_size as i64) as u32
-        } else if i == 0 {
-            0
-        } else {
-            ((min_distance * i as i64).rem_euclid(core_size as i64)) as u32
-        };
-        positions.push(pos);
+    rounds: u32,
+) -> Result<Vec<Vec<u32>>, RunError> {
+    use dmars::sim::rng;
+    let n = sources.len();
+    if sources.is_empty() {
+        return Err(RunError::Config("no warriors loaded".into()));
     }
-    Ok(positions)
+    if n == 2 {
+        let f_value = overrides.first().copied().unwrap_or(min_distance);
+        let positions = rng::positions_for_2warrior_battle(
+            f_value as i32,
+            rounds,
+            core_size,
+            min_distance.max(1) as u32,
+        );
+        return Ok(positions.into_iter().map(|p| vec![0, p]).collect());
+    }
+    // 1- or 3+-warrior: pin each round to the resolved fixed positions.
+    let fixed: Vec<u32> = (0..n)
+        .map(|i| {
+            if let Some(p) = overrides.get(i) {
+                p.rem_euclid(core_size as i64) as u32
+            } else if i == 0 {
+                0
+            } else {
+                ((min_distance * i as i64).rem_euclid(core_size as i64)) as u32
+            }
+        })
+        .collect();
+    Ok((0..rounds).map(|_| fixed.clone()).collect())
 }
 
 /// Trace mode: dump the loaded core, then step the battle one cycle at a

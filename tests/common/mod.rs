@@ -96,16 +96,19 @@ fn parse_pmars_tally(stdout: &str, n_warriors: usize) -> Option<Tally> {
 }
 
 /// Run dmars's in-process simulator with the same configuration and
-/// return the tally. Position pins warrior 0 at 0 and warrior 1 at
-/// `position` (matching `pmars -F <position>`).
+/// return the tally. Mirrors `pmars -F <position> -r <rounds>` exactly:
+/// in a 2-warrior battle the `position` value seeds pmars's per-round
+/// rng, so warrior 1's position changes each round.
 pub fn run_dmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally {
     use dmars::asm::assemble;
-    use dmars::sim::{Battle, Outcome};
+    use dmars::sim::{Battle, Outcome, PSpace, rng};
 
-    let core_size = 8000usize;
+    let core_size = 8000u32;
     let max_cycles = 80000u64;
     let max_processes = 8000u32;
     let max_length = 100usize;
+    let separation = 100u32;
+    let pspace_size = (core_size as usize / 16).max(1);
 
     let listings: Vec<dmars::asm::listing::ListingOutput> = warriors
         .iter()
@@ -115,22 +118,42 @@ pub fn run_dmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally
         })
         .collect();
 
-    let positions: Vec<u32> = (0..warriors.len() as u32)
-        .map(|i| if i == 0 { 0 } else { position * i })
-        .collect();
+    // pmars's per-round positions (2-warrior). For 3+ warriors fall back
+    // to fixed multiples; tests today only use 2.
+    let per_round_positions: Vec<Vec<u32>> = if warriors.len() == 2 {
+        rng::positions_for_2warrior_battle(position as i32, rounds, core_size, separation)
+            .into_iter()
+            .map(|p| vec![0, p])
+            .collect()
+    } else {
+        let fixed: Vec<u32> = (0..warriors.len() as u32)
+            .map(|i| if i == 0 { 0 } else { position * i })
+            .collect();
+        (0..rounds).map(|_| fixed.clone()).collect()
+    };
 
     let mut wins = vec![0u32; warriors.len()];
     let mut ties = 0u32;
-    for _ in 0..rounds {
-        let mut battle = Battle::new(core_size, max_cycles, max_processes);
-        for (listing, pos) in listings.iter().zip(positions.iter()) {
+    let mut pspaces: Vec<PSpace> = Vec::new();
+    for (round_idx, round_positions) in per_round_positions.iter().enumerate() {
+        let mut battle = Battle::with_pspaces(
+            core_size as usize,
+            max_cycles,
+            max_processes,
+            pspace_size,
+            std::mem::take(&mut pspaces),
+        );
+        for (listing, pos) in listings.iter().zip(round_positions.iter()) {
             battle.load(None, listing, *pos, max_length).expect("load warrior");
         }
-        match battle.run().outcome {
+        // pmars rotates the starting warrior each round.
+        let starter = round_idx % warriors.len();
+        match battle.run_from(starter).outcome {
             Outcome::Winner(w) => wins[w] += 1,
             Outcome::Tie | Outcome::AllDead => ties += 1,
             Outcome::NoWarriors => unreachable!(),
         }
+        pspaces = battle.into_pspaces();
     }
     Tally { wins, ties }
 }

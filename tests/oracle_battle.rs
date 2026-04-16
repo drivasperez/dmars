@@ -117,28 +117,37 @@ fn pspace_vs_rave_p100() { compare_rounds("pspace", "rave", 100, 2); }
 #[test]
 fn pspace_vs_rave_p4000() { compare_rounds("pspace", "rave", 4000, 2); }
 
-// --- Known divergences. Re-enable as the simulator ratchets. ---
-//
-// All four involve warriors with deep mutual interactions where dmars
-// reaches a different death-vs-survival outcome than pmars. The most
-// likely culprits are subtle differences in operand-evaluation side
-// effects (predec/postinc on cells that other operands then read) or
-// pmars's exact cycle-redistribution-on-death behavior in 3+-warrior
-// rounds (not exercised here, but the same code paths handle 2-warrior
-// end-of-round timing).
+// --- Multi-round battles. These exercise pmars's per-round seed-driven
+// position rotation AND the starter-warrior rotation. A warrior that's
+// position 1 in round 1 will be in some rng-derived position in round 2,
+// and the round-robin will start from warrior 1 instead of warrior 0. ---
 
 #[test]
-#[ignore = "TODO M3-followup: dmars sees flashpaper win, pmars tie"]
+fn aeka_vs_flashpaper_p250_r5() { compare_rounds("aeka", "flashpaper", 250, 5); }
+#[test]
+fn aeka_vs_rave_p5000_r5() { compare_rounds("aeka", "rave", 5000, 5); }
+#[test]
+fn rave_vs_aeka_p3000_r5() { compare_rounds("rave", "aeka", 3000, 5); }
+#[test]
+fn flashpaper_vs_aeka_p1500_r5() { compare_rounds("flashpaper", "aeka", 1500, 5); }
+#[test]
+fn validate_vs_pspace_p100_r10() { compare_rounds("validate", "pspace", 100, 10); }
+#[test]
+fn pspace_vs_aeka_p3000_r10() { compare_rounds("pspace", "aeka", 3000, 10); }
+
+// --- Previously-ignored cases, all unblocked by fixing
+// `Cell::INITIAL`'s addressing modes ($ direct, not # immediate) to match
+// pmars's `INITIALINST`. validate.red's CMP.I probes the uninitialised
+// cells; the mode mismatch was triggering its autodestruct path. ---
+
+#[test]
 fn flashpaper_vs_validate_p5000() { compare("flashpaper", "validate", 5000); }
 
 #[test]
-#[ignore = "TODO M3-followup: dmars sees tie, pmars rave win"]
 fn rave_vs_aeka_p250() { compare("rave", "aeka", 250); }
 
 #[test]
-#[ignore = "TODO M3-followup: dmars sees tie, pmars aeka win"]
 fn rave_vs_aeka_p500() { compare("rave", "aeka", 500); }
 
 #[test]
-#[ignore = "TODO M3-followup: dmars sees flashpaper win, pmars tie"]
 fn validate_vs_flashpaper_p3000() { compare("validate", "flashpaper", 3000); }

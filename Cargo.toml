@@ -25,6 +25,10 @@ harness = false
 name = "pipeline_stages"
 harness = false
 
+[[bench]]
+name = "simulate"
+harness = false
+
 # Debug info in release builds makes `samply` / `cargo flamegraph` / Instruments
 # produce symbolic traces without disabling any optimisations.
 [profile.release]

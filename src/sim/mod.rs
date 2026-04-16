@@ -8,6 +8,7 @@ pub mod cell;
 pub mod core;
 pub mod exec;
 pub mod pspace;
+pub mod rng;
 pub mod warrior;
 
 pub use battle::{Battle, Outcome, RoundResult, run_round};

@@ -82,7 +82,8 @@ impl Battle {
         self.warriors
             .push(Warrior::new(id, name, loaded, self.max_processes));
         if self.pspaces.len() <= id {
-            self.pspaces.push(PSpace::new(self.pspace_size));
+            self.pspaces
+                .push(PSpace::new(self.pspace_size, self.core.size() as u32));
         }
         Ok(id)
     }
@@ -108,8 +109,18 @@ impl Battle {
         self.warriors.iter().filter(|w| w.is_alive()).count()
     }
 
-    /// Run one round to completion. Returns the result.
+    /// Run one round to completion. Equivalent to `run_from(0)` — starts
+    /// the round-robin at warrior 0.
     pub fn run(&mut self) -> RoundResult {
+        self.run_from(0)
+    }
+
+    /// Run one round, starting the round-robin at `starter_id`. pmars
+    /// rotates this each round (see `starter` in `sim.c`'s
+    /// `simulator1()`), so multi-round battles are not equivalent to N
+    /// independent runs unless the caller cycles `starter_id` through
+    /// `0..warriors`.
+    pub fn run_from(&mut self, starter_id: usize) -> RoundResult {
         let n = self.warriors.len();
         if n == 0 {
             return RoundResult {
@@ -119,11 +130,16 @@ impl Battle {
             };
         }
         let single_warrior = n == 1;
+        // Track live warrior count incrementally to keep the round-end
+        // check off the hot path. Initially every loaded warrior is alive.
+        let mut alive_count = n;
         for cycle in 0..self.max_cycles {
-            for wid in 0..n {
+            for offset in 0..n {
+                let wid = (starter_id + offset) % n;
                 if !self.warriors[wid].is_alive() {
                     continue;
                 }
+                let was_alive = true;
                 let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
                 let _outcome = step(
                     &mut self.core,
@@ -131,21 +147,23 @@ impl Battle {
                     &mut self.pspaces[wid],
                     pc,
                 );
+                if was_alive && !self.warriors[wid].is_alive() {
+                    alive_count -= 1;
+                }
                 // pmars ends the round the instant fewer than two
                 // warriors are alive — even mid-pass — so the surviving
                 // warrior doesn't get a "bonus" execution after the kill
                 // shot. Mirror that exactly.
-                let alive: Vec<usize> =
-                    (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
-                if single_warrior && alive.is_empty() {
+                if single_warrior && alive_count == 0 {
                     return self.finish(Outcome::AllDead, cycle + 1, vec![]);
                 }
-                if !single_warrior && alive.len() <= 1 {
-                    let outcome = match alive.first() {
-                        Some(&w) => Outcome::Winner(w),
-                        None => Outcome::AllDead,
+                if !single_warrior && alive_count <= 1 {
+                    let survivor = (0..n).find(|i| self.warriors[*i].is_alive());
+                    let (outcome, survivors) = match survivor {
+                        Some(w) => (Outcome::Winner(w), vec![w]),
+                        None => (Outcome::AllDead, vec![]),
                     };
-                    return self.finish(outcome, cycle + 1, alive);
+                    return self.finish(outcome, cycle + 1, survivors);
                 }
             }
         }

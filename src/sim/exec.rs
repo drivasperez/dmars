@@ -490,7 +490,7 @@ mod tests {
         let mut core = Core::new(core_size);
         let loaded = core.load(&listing, 0, 100).unwrap();
         let warrior = Warrior::new(0, None, loaded, 64);
-        let pspace = PSpace::new((core_size / 16).max(1));
+        let pspace = PSpace::new((core_size / 16).max(1), core_size as u32);
         (core, warrior, pspace)
     }
 
