@@ -36,41 +36,55 @@ fn main() {
             }
         };
 
-        let dmars = match dmars::asm::assemble(&source) {
-            Ok(listing) => listing,
-            Err(e) => {
-                failures.push((path.clone(), format!("dmars: {e}")));
-                continue;
-            }
-        };
-        assembles += 1;
-
+        let dmars_result = dmars::asm::assemble(&source);
         let pmars_raw = run_pmars(path);
         let pmars = parse_pmars_listing(&pmars_raw);
+        let pmars_fails = pmars.instructions.is_empty();
 
-        if listings_equivalent(&dmars, &pmars) {
-            matches_pmars += 1;
-        } else {
-            failures.push((
-                path.clone(),
-                "assembles but disagrees with pmars".to_string(),
-            ));
+        match (dmars_result, pmars_fails) {
+            (Ok(dmars), false) => {
+                assembles += 1;
+                if listings_equivalent(&dmars, &pmars) {
+                    matches_pmars += 1;
+                } else {
+                    failures.push((
+                        path.clone(),
+                        "assembles but disagrees with pmars".to_string(),
+                    ));
+                }
+            }
+            (Ok(_), true) => {
+                // DMARS accepts a warrior pmars rejects. That's a compatibility
+                // bug — we should probably reject too.
+                assembles += 1;
+                failures.push((
+                    path.clone(),
+                    "DMARS accepted; pmars rejected".to_string(),
+                ));
+            }
+            (Err(_), true) => {
+                // Both reject. Pmars-compatible rejection. Count as a match.
+                matches_pmars += 1;
+            }
+            (Err(e), false) => {
+                // pmars accepts, we don't — genuine feature gap.
+                failures.push((path.clone(), format!("dmars: {e}")));
+            }
         }
     }
 
     let total = warriors.len();
     println!("Corpus: {total} warriors under {}", root.display());
-    println!("  DMARS assembles   : {assembles}/{total}");
-    println!("  Matches pmars -A  : {matches_pmars}/{total}");
-    // Surface warriors where DMARS *does* assemble but disagrees with pmars
-    // — those are the real bugs. Everything else is an unimplemented
-    // feature we already know about.
+    println!("  DMARS assembles            : {assembles}/{total}");
+    println!("  Agrees with pmars          : {matches_pmars}/{total}   (successful match or both-reject)");
+    // Surface everything DMARS disagrees about, plus warriors pmars accepts
+    // that we don't — the concrete ratchet.
     let mismatches: Vec<_> = failures
         .iter()
-        .filter(|(_, err)| err.contains("disagrees"))
+        .filter(|(_, err)| err.contains("disagrees") || err.starts_with("dmars"))
         .collect();
     if !mismatches.is_empty() {
-        println!("  Assembles but disagrees with pmars ({}):", mismatches.len());
+        println!("  Divergences ({}):", mismatches.len());
         for (path, _) in &mismatches {
             println!("    {}", path.file_name().unwrap_or_default().to_string_lossy());
         }

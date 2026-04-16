@@ -70,19 +70,16 @@ fn rave() {
 }
 
 #[test]
-#[ignore = "needs EQU support in expander"]
 fn pspace() {
     compare_for("pspace");
 }
 
 #[test]
-#[ignore = "needs EQU + FOR support in expander"]
 fn flashpaper() {
     compare_for("flashpaper");
 }
 
 #[test]
-#[ignore = "needs EQU + FOR + `&&` concat support in expander"]
 fn aeka() {
     compare_for("aeka");
 }

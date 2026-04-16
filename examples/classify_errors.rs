@@ -12,19 +12,23 @@ fn main() {
         }
     }
     paths.sort();
-    let mut buckets = std::collections::BTreeMap::<String, usize>::new();
+    let mut buckets = std::collections::BTreeMap::<String, Vec<String>>::new();
     for p in &paths {
         let src = fs::read_to_string(p).unwrap();
-        match dmars::asm::assemble(&src) {
-            Ok(_) => {}
-            Err(e) => {
-                let msg = format!("{e}");
-                let key = if msg.contains("FOR not yet") { "FOR".to_string() }
-                    else if let Some(idx) = msg.find(':') { msg[..idx].to_string() }
-                    else { msg };
-                *buckets.entry(key.chars().take(70).collect()).or_default() += 1;
-            }
+        if let Err(e) = dmars::asm::assemble(&src) {
+            let msg = format!("{e}");
+            let key: String = msg.chars().take(90).collect();
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            buckets.entry(key).or_default().push(name);
         }
     }
-    for (k, v) in buckets.iter().rev() { println!("{v:4}: {k}"); }
+    for (k, v) in buckets.iter() {
+        println!("{:4}: {k}", v.len());
+        for name in v.iter().take(3) {
+            println!("        {name}");
+        }
+        if v.len() > 3 {
+            println!("        (+{} more)", v.len() - 3);
+        }
+    }
 }

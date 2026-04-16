@@ -23,6 +23,9 @@ pub enum Block {
         span: Span,
     },
     For {
+        /// Counter variable name declared on the `FOR` line (e.g. the
+        /// `cnt` in `cnt for 65`). `None` when the header is just `for N`.
+        counter_name: Option<String>,
         count_expr: Vec<PToken>,
         header_span: Span,
         body_span: Span,
@@ -61,6 +64,7 @@ impl Show for Block {
                 )
             }
             Block::For {
+                counter_name: _,
                 count_expr: _,
                 header_span,
                 body_span,
@@ -156,7 +160,7 @@ pub fn build_blocks(
             }
             LineKind::DirectiveFor => {
                 let sem = sem_slice(tokens, line);
-                let (_idx_name, count_expr) = parse_for_header(sem, line.span, source)?;
+                let (idx_name, count_expr) = parse_for_header(sem, line.span, source)?;
 
                 let rof_line = &lines.get(i + 1).ok_or(PreprocessorError::UnexpectedEof)?;
 
@@ -179,6 +183,7 @@ pub fn build_blocks(
                 };
 
                 let for_block = Block::For {
+                    counter_name: if idx_name.is_empty() { None } else { Some(idx_name) },
                     count_expr,
                     header_span: line.span,
                     body_span,

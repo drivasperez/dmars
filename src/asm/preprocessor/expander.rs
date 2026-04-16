@@ -84,60 +84,85 @@ pub fn expand_with_macros(
     lines: &[PLine],
     initial_macros: HashMap<String, String>,
 ) -> PreprocessorResult<ExpandedProgram> {
-    let mut expander = Expander::new(source, tokens, lines);
+    let mut expander = Expander::new();
     expander.text_macros = initial_macros;
-    expander.process_blocks(blocks)?;
+    expander.process_blocks(source, tokens, lines, blocks)?;
     Ok(ExpandedProgram { lines: expander.output })
 }
 
-struct Expander<'s> {
-    source: &'s str,
-    tokens: &'s [PToken],
-    lines: &'s [PLine],
+struct Expander {
     /// Labels accumulated from label-only lines waiting to be attached.
     pending_labels: Vec<String>,
     /// EQU name → body text. Multiple names can point at the same body when
-    /// a label-only line precedes the EQU.
+    /// a label-only line precedes the EQU. FOR counters live here too,
+    /// scoped by push/pop around each iteration.
     text_macros: HashMap<String, String>,
     output: Vec<ExpandedLine>,
 }
 
-impl<'s> Expander<'s> {
-    fn new(source: &'s str, tokens: &'s [PToken], lines: &'s [PLine]) -> Self {
+impl Expander {
+    fn new() -> Self {
         Self {
-            source,
-            tokens,
-            lines,
             pending_labels: Vec::new(),
             text_macros: HashMap::new(),
             output: Vec::new(),
         }
     }
 
-    fn process_blocks(&mut self, blocks: &[Block]) -> PreprocessorResult<()> {
+    fn process_blocks(
+        &mut self,
+        source: &str,
+        tokens: &[PToken],
+        lines: &[PLine],
+        blocks: &[Block],
+    ) -> PreprocessorResult<()> {
         for block in blocks {
+            // pmars's trav2 substitutes `CURLINE` with the current emitted
+            // instruction count each time it's seen. We approximate that by
+            // refreshing the macro before every block — it's accurate for
+            // code lines and FOR headers, which are the only places pmars
+            // uses CURLINE in the corpus.
+            self.text_macros
+                .insert("CURLINE".to_string(), self.current_address().to_string());
+
             match block {
                 Block::Code { line_idx, span } => {
-                    self.process_code(*line_idx as usize, *span)?;
+                    self.process_code(source, tokens, lines, *line_idx as usize, *span)?;
                 }
                 Block::Equ { name, body, .. } => {
-                    self.process_equ(name, body)?;
+                    self.process_equ(source, name, body)?;
                 }
-                Block::For { .. } => {
-                    return Err(PreprocessorError::ExpressionError(
-                        "FOR not yet supported in expander".to_string(),
-                    ));
+                Block::For {
+                    counter_name,
+                    count_expr,
+                    body_span,
+                    ..
+                } => {
+                    self.process_for(
+                        source,
+                        counter_name.as_deref(),
+                        count_expr,
+                        *body_span,
+                    )?;
                 }
             }
         }
         Ok(())
     }
 
+    /// Number of emitted instructions so far — pmars's `line` counter.
+    fn current_address(&self) -> i64 {
+        self.output
+            .iter()
+            .filter(|l| matches!(l.content, ExpandedContent::Instruction { .. }))
+            .count() as i64
+    }
+
     /// Register an EQU binding. Every currently-pending label becomes an
     /// alias for this body alongside the explicit name, matching pMARS's
     /// `equtbl` (one `ref_st` with a `grp_st` chain of names).
-    fn process_equ(&mut self, name: &str, body: &PToken) -> PreprocessorResult<()> {
-        let body_text = body.text(self.source).trim().to_string();
+    fn process_equ(&mut self, source: &str, name: &str, body: &PToken) -> PreprocessorResult<()> {
+        let body_text = body.text(source).trim().to_string();
         let mut names: Vec<String> = std::mem::take(&mut self.pending_labels);
         names.push(name.to_string());
         for alias in names {
@@ -148,9 +173,96 @@ impl<'s> Expander<'s> {
         Ok(())
     }
 
-    fn process_code(&mut self, line_idx: usize, span: Span) -> PreprocessorResult<()> {
-        let line = &self.lines[line_idx];
-        let sem_tokens = &self.tokens
+    /// Evaluate the FOR count expression, then unroll the body that many
+    /// times, binding the counter variable to the iteration index on each
+    /// pass. pMARS counts from 1 (`blkfor: atbl->value = 1; ... <= result`)
+    /// and formats the counter as `%02u` for textual substitution.
+    fn process_for(
+        &mut self,
+        source: &str,
+        counter_name: Option<&str>,
+        count_expr: &[PToken],
+        body_span: Span,
+    ) -> PreprocessorResult<()> {
+        let count = self.evaluate_count(source, count_expr)?;
+
+        if count <= 0 {
+            // pMARS behaviour (`blkfor`): count <= 0 increments `statefine`,
+            // causing trav2 to swallow everything up to the matching ROF
+            // without emitting anything. Pending labels stay pending.
+            return Ok(());
+        }
+
+        let body_text = &source[body_span.range()];
+        for iter in 1..=count {
+            let previous = counter_name
+                .map(|name| (name.to_string(), self.text_macros.remove(name)));
+            if let Some(name) = counter_name {
+                self.text_macros
+                    .insert(name.to_string(), format!("{:02}", iter));
+            }
+
+            self.expand_embedded_source(body_text)?;
+
+            if let Some((name, prior)) = previous {
+                match prior {
+                    Some(v) => {
+                        self.text_macros.insert(name, v);
+                    }
+                    None => {
+                        self.text_macros.remove(&name);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Re-run lex→normalise→block-build on an arbitrary slice of source
+    /// text (typically a FOR body) and fold the resulting expanded lines
+    /// into `self.output`. State (pending labels, text macros) threads
+    /// through so EQUs defined inside the body are visible after and labels
+    /// in the body attach to emitted instructions.
+    fn expand_embedded_source(&mut self, source: &str) -> PreprocessorResult<()> {
+        use super::block_builder::build_blocks;
+        use super::lexer::Lexer;
+        use super::normalize::NormalizedWarriorFile;
+
+        let mut lexer = Lexer::new(source);
+        lexer.lex_to_end()?;
+        let tokens = lexer.tokens();
+        let normalized = NormalizedWarriorFile::from_tokens(tokens.clone())?;
+        let blocks = build_blocks(&tokens, normalized.lines(), source)?;
+        self.process_blocks(source, &tokens, normalized.lines(), &blocks)
+    }
+
+    /// Evaluate the FOR count expression: render tokens, substitute text
+    /// macros (EQUs and any enclosing counters), then hand off to arith_eval
+    /// with an empty symbol table. Forward label references aren't
+    /// supported — pMARS doesn't support them either, since `blkfor`
+    /// evaluates the expression at definition time.
+    fn evaluate_count(
+        &self,
+        source: &str,
+        count_expr: &[PToken],
+    ) -> PreprocessorResult<i64> {
+        let raw = render_tokens(count_expr, source);
+        let substituted = self.expand_macros(&raw)?;
+        let empty: HashMap<String, i64> = HashMap::new();
+        crate::asm::preprocessor::evaluator::evaluate(&substituted, &empty)
+            .map_err(|e| PreprocessorError::ExpressionError(format!("FOR count: {e}")))
+    }
+
+    fn process_code(
+        &mut self,
+        source: &str,
+        tokens: &[PToken],
+        lines: &[PLine],
+        line_idx: usize,
+        span: Span,
+    ) -> PreprocessorResult<()> {
+        let line = &lines[line_idx];
+        let sem_tokens = &tokens
             [line.range.start..line.range.start + line.sem_end as usize];
 
         // Walk leading identifiers. In pmars any identifier that isn't a
@@ -167,7 +279,7 @@ impl<'s> Expander<'s> {
                 PTokenKind::Ident => {
                     // Reserved pseudo-op names aren't labels — stop here so
                     // the caller can dispatch to the pseudo-op handler.
-                    let name = tok.text(self.source);
+                    let name = tok.text(source);
                     if is_pseudo_op_name(name) {
                         break;
                     }
@@ -194,7 +306,7 @@ impl<'s> Expander<'s> {
         let first = &rest[0];
         match first.kind {
             PTokenKind::Opcode => {
-                let raw = render_tokens(rest, self.source);
+                let raw = render_tokens(rest, source);
                 let text = self.expand_macros(&raw)?;
                 let labels = std::mem::take(&mut self.pending_labels);
                 self.output.push(ExpandedLine {
@@ -208,14 +320,14 @@ impl<'s> Expander<'s> {
                 // Could be a pseudo-opcode (ORG, END, PIN). Not an opcode —
                 // opcodes are lexed as their own PTokenKind, so any Ident
                 // here is either a pseudo-op or an unknown instruction.
-                let name = first.text(self.source).to_ascii_uppercase();
+                let name = first.text(source).to_ascii_uppercase();
                 match name.as_str() {
-                    "ORG" => self.emit_pseudo_op_unary(rest, span, |expr| {
+                    "ORG" => self.emit_pseudo_op_unary(source, rest, span, |expr| {
                         ExpandedContent::Org { expr }
                     }),
                     "END" => {
                         let labels = std::mem::take(&mut self.pending_labels);
-                        let raw = render_tokens(&rest[1..], self.source);
+                        let raw = render_tokens(&rest[1..], source);
                         let expanded = self.expand_macros(&raw)?;
                         let expr = if expanded.trim().is_empty() {
                             None
@@ -229,12 +341,12 @@ impl<'s> Expander<'s> {
                         });
                         Ok(())
                     }
-                    "PIN" => self.emit_pseudo_op_unary(rest, span, |expr| {
+                    "PIN" => self.emit_pseudo_op_unary(source, rest, span, |expr| {
                         ExpandedContent::Pin { expr }
                     }),
                     _ => Err(PreprocessorError::ExpressionError(format!(
                         "Unknown instruction or pseudo-op: {}",
-                        first.text(self.source)
+                        first.text(source)
                     ))),
                 }
             }
@@ -247,12 +359,13 @@ impl<'s> Expander<'s> {
 
     fn emit_pseudo_op_unary(
         &mut self,
+        source: &str,
         rest: &[PToken],
         span: Span,
         build: impl FnOnce(String) -> ExpandedContent,
     ) -> PreprocessorResult<()> {
         let labels = std::mem::take(&mut self.pending_labels);
-        let raw = render_tokens(&rest[1..], self.source);
+        let raw = render_tokens(&rest[1..], source);
         let expr_text = self.expand_macros(&raw)?.trim().to_string();
         self.output.push(ExpandedLine {
             labels,
@@ -283,17 +396,46 @@ fn expand_text(
     while i < bytes.len() {
         let b = bytes[i];
         if is_ident_start(b) {
-            let start = i;
-            i += 1;
-            while i < bytes.len() && is_ident_continue(bytes[i]) {
-                i += 1;
-            }
-            let name = &text[start..i];
-            if let Some(body) = macros.get(name) {
-                if visit.iter().any(|v| v == name) {
-                    return Err(PreprocessorError::CircularEquDefinition(name.to_string()));
+            // Read the leading identifier…
+            let mut name = read_ident(text, &mut i);
+
+            // …then absorb any chain of `&ident` concat suffixes. pMARS's
+            // `trav2` does the same: when an identifier is followed by the
+            // concat sigil (`&`, not `&&`), it reads the next identifier,
+            // looks it up, and appends its formatted value to the current
+            // token. This is how `s&paper` (paper=01) becomes `s01` before
+            // being looked up.
+            loop {
+                let save = i;
+                skip_inline_ws(bytes, &mut i);
+                let is_single_amp = i < bytes.len()
+                    && bytes[i] == b'&'
+                    && bytes.get(i + 1) != Some(&b'&');
+                if is_single_amp {
+                    i += 1;
+                    skip_inline_ws(bytes, &mut i);
+                    if i < bytes.len() && is_ident_start(bytes[i]) {
+                        let next_name = read_ident(text, &mut i);
+                        if let Some(body) = macros.get(&next_name) {
+                            // Bodies of FOR counters are short numeric
+                            // strings (e.g. "01"), but in principle any
+                            // macro body is fair game.
+                            name.push_str(body);
+                            continue;
+                        }
+                    }
                 }
-                visit.push(name.to_string());
+                // Not a concat continuation — rewind and stop.
+                i = save;
+                break;
+            }
+
+            // Substitute the (possibly-composed) name if we recognise it.
+            if let Some(body) = macros.get(&name) {
+                if visit.iter().any(|v| v == &name) {
+                    return Err(PreprocessorError::CircularEquDefinition(name));
+                }
+                visit.push(name.clone());
                 let expanded = expand_text(body, macros, visit)?;
                 visit.pop();
                 // Parenthesise to keep the substituted body from tangling
@@ -302,7 +444,7 @@ fn expand_text(
                 out.push_str(&expanded);
                 out.push(')');
             } else {
-                out.push_str(name);
+                out.push_str(&name);
             }
         } else {
             out.push(b as char);
@@ -310,6 +452,22 @@ fn expand_text(
         }
     }
     Ok(out)
+}
+
+fn read_ident(text: &str, i: &mut usize) -> String {
+    let bytes = text.as_bytes();
+    let start = *i;
+    *i += 1;
+    while *i < bytes.len() && is_ident_continue(bytes[*i]) {
+        *i += 1;
+    }
+    text[start..*i].to_string()
+}
+
+fn skip_inline_ws(bytes: &[u8], i: &mut usize) {
+    while *i < bytes.len() && (bytes[*i] == b' ' || bytes[*i] == b'\t') {
+        *i += 1;
+    }
 }
 
 fn is_ident_start(b: u8) -> bool {
@@ -459,5 +617,50 @@ mod tests {
             }
             _ => panic!(),
         }
+    }
+
+    #[test]
+    fn for_zero_skips_body() {
+        // `for 0` is the canonical pmars block-comment idiom: contents
+        // aren't parsed as instructions, they don't emit anything.
+        let program = expand_source("for 0\nthis is garbage\nrof\nmov 1, 2\n").unwrap();
+        assert_eq!(program.lines.len(), 1);
+        match &program.lines[0].content {
+            ExpandedContent::Instruction { text } => assert_eq!(text, "mov 1 , 2"),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn for_unrolls_body() {
+        let program = expand_source("for 3\nmov 0, 0\nrof\n").unwrap();
+        assert_eq!(program.lines.len(), 3);
+        for line in &program.lines {
+            matches!(&line.content, ExpandedContent::Instruction { .. });
+        }
+    }
+
+    #[test]
+    fn for_counter_substitutes_with_two_digit_pad() {
+        // pmars's `blkfor` formats the counter as `%02u`.
+        let program = expand_source("i for 3\nmov i, 0\nrof\n").unwrap();
+        assert_eq!(program.lines.len(), 3);
+        let texts: Vec<&str> = program
+            .lines
+            .iter()
+            .filter_map(|l| match &l.content {
+                ExpandedContent::Instruction { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["mov (01) , 0", "mov (02) , 0", "mov (03) , 0"]);
+    }
+
+    #[test]
+    fn for_count_evaluates_expression() {
+        // pmars: count expression supports arithmetic, comparisons; `false`
+        // comparisons evaluate to 0 and skip the body.
+        let program = expand_source("for 2 > 3\nmov 0, 0\nrof\nmov 1, 2\n").unwrap();
+        assert_eq!(program.lines.len(), 1);
     }
 }
