@@ -19,3 +19,11 @@ harness = false
 [[bench]]
 name = "ptoken_lexer"
 harness = false
+
+[[bench]]
+name = "assemble"
+harness = false
+
+[[bench]]
+name = "pipeline_stages"
+harness = false

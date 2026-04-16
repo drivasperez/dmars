@@ -1,9 +1,10 @@
 use criterion::{Criterion, criterion_group, criterion_main};
-use dmars::ArithmeticEvaluator;
-use dmars::assembler::lexer::Lexer;
+use dmars::asm::arith::error::ArithmeticError;
+use dmars::asm::arith::eval::ArithmeticEvaluator;
+use dmars::asm::arith::lexer::Lexer;
 use std::hint::black_box;
 
-fn eval_expression(input: &str) -> Result<i64, dmars::ArithmeticError> {
+fn eval_expression(input: &str) -> Result<i64, ArithmeticError> {
     let buf = Lexer::lex(input).unwrap();
     ArithmeticEvaluator::evaluate(input, &buf)
 }
