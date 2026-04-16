@@ -45,6 +45,96 @@ pub fn pmars_path() -> &'static Path {
     .as_path()
 }
 
+/// pmars's brief-mode tally for a battle: per-warrior wins followed by
+/// the tie count. Mirrors `Results: <wins...> <ties>` from `pmars -b`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tally {
+    pub wins: Vec<u32>,
+    pub ties: u32,
+}
+
+impl std::fmt::Display for Tally {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for w in &self.wins {
+            write!(f, "{w} ")?;
+        }
+        write!(f, "{}", self.ties)
+    }
+}
+
+/// Run pmars in brief battle mode and return the tally.
+pub fn run_pmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally {
+    let mut cmd = Command::new(pmars_path());
+    cmd.arg("-b").arg("-r").arg(rounds.to_string());
+    cmd.arg("-F").arg(position.to_string());
+    for w in warriors {
+        cmd.arg(w);
+    }
+    let output = cmd.output().expect("pmars invocation failed");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_pmars_tally(&stdout, warriors.len()).unwrap_or_else(|| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        panic!("could not parse pmars output:\nstdout: {stdout}\nstderr: {stderr}");
+    })
+}
+
+fn parse_pmars_tally(stdout: &str, n_warriors: usize) -> Option<Tally> {
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("Results:") {
+            let parts: Vec<u32> = rest
+                .split_whitespace()
+                .filter_map(|p| p.parse().ok())
+                .collect();
+            if parts.len() == n_warriors + 1 {
+                let ties = parts[n_warriors];
+                let wins = parts[..n_warriors].to_vec();
+                return Some(Tally { wins, ties });
+            }
+        }
+    }
+    None
+}
+
+/// Run dmars's in-process simulator with the same configuration and
+/// return the tally. Position pins warrior 0 at 0 and warrior 1 at
+/// `position` (matching `pmars -F <position>`).
+pub fn run_dmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally {
+    use dmars::asm::assemble;
+    use dmars::sim::{Battle, Outcome};
+
+    let core_size = 8000usize;
+    let max_cycles = 80000u64;
+    let max_processes = 8000u32;
+    let max_length = 100usize;
+
+    let listings: Vec<dmars::asm::listing::ListingOutput> = warriors
+        .iter()
+        .map(|p| {
+            let src = std::fs::read_to_string(p).expect("read warrior");
+            assemble(&src).expect("assemble warrior")
+        })
+        .collect();
+
+    let positions: Vec<u32> = (0..warriors.len() as u32)
+        .map(|i| if i == 0 { 0 } else { position * i })
+        .collect();
+
+    let mut wins = vec![0u32; warriors.len()];
+    let mut ties = 0u32;
+    for _ in 0..rounds {
+        let mut battle = Battle::new(core_size, max_cycles, max_processes);
+        for (listing, pos) in listings.iter().zip(positions.iter()) {
+            battle.load(None, listing, *pos, max_length).expect("load warrior");
+        }
+        match battle.run().outcome {
+            Outcome::Winner(w) => wins[w] += 1,
+            Outcome::Tie | Outcome::AllDead => ties += 1,
+            Outcome::NoWarriors => unreachable!(),
+        }
+    }
+    Tally { wins, ties }
+}
+
 /// Run pmars in assembly-only mode against `warrior_path` and return the
 /// combined stdout+stderr.
 pub fn run_pmars_listing(warrior_path: &Path) -> String {

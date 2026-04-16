@@ -297,14 +297,17 @@ fn exec_mov(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand) {
             dest.a = a.b_field;
         }
         Modifier::I => {
-            // Whole-cell copy. Use the *latest* state of the source cell —
-            // the predec/postinc on B's evaluation may have mutated it
-            // between the A-eval snapshot and now.
+            // Whole-cell copy with a quirk: pmars copies opcode/modes
+            // from the *current* state of the source cell, but for the
+            // A/B fields uses the *captured* values from operand
+            // evaluation (i.e. pre-postincrement). Matters when the A
+            // operand was a postincrement that mutated the source cell
+            // itself. See pmars sim.c around line 1357 (MOV.I).
             let src = core.get(a.addr);
             dest.op = src.op;
             dest.modes = src.modes;
-            dest.a = src.a;
-            dest.b = src.b;
+            dest.a = a.a_field;
+            dest.b = a.b_field;
         }
     }
     core.set(b.addr, dest);

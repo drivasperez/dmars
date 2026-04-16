@@ -83,41 +83,37 @@ impl Battle {
         }
         let single_warrior = n == 1;
         for cycle in 0..self.max_cycles {
-            let mut alive_count = 0usize;
             for wid in 0..n {
                 if !self.warriors[wid].is_alive() {
                     continue;
                 }
-                alive_count += 1;
                 let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
-                let outcome = step(&mut self.core, &mut self.warriors[wid], pc);
-                if outcome == StepOutcome::Died && self.warriors[wid].is_alive() {
-                    // One process died; warrior still has others.
+                let _outcome = step(&mut self.core, &mut self.warriors[wid], pc);
+                // pmars ends the round the instant fewer than two
+                // warriors are alive — even mid-pass — so the surviving
+                // warrior doesn't get a "bonus" execution after the kill
+                // shot. Mirror that exactly.
+                let alive: Vec<usize> =
+                    (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
+                if single_warrior && alive.is_empty() {
+                    return RoundResult {
+                        outcome: Outcome::AllDead,
+                        cycles: cycle + 1,
+                        survivors: vec![],
+                    };
+                }
+                if !single_warrior && alive.len() <= 1 {
+                    let outcome = match alive.first() {
+                        Some(&w) => Outcome::Winner(w),
+                        None => Outcome::AllDead,
+                    };
+                    return RoundResult {
+                        outcome,
+                        cycles: cycle + 1,
+                        survivors: alive,
+                    };
                 }
             }
-            // Count live after this pass.
-            let still_alive: Vec<usize> = (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
-            // Single-warrior round ends the moment the warrior is dead.
-            if single_warrior && still_alive.is_empty() {
-                return RoundResult {
-                    outcome: Outcome::AllDead,
-                    cycles: cycle + 1,
-                    survivors: vec![],
-                };
-            }
-            // Multi-warrior round ends when < 2 alive.
-            if !single_warrior && still_alive.len() <= 1 {
-                let outcome = match still_alive.first() {
-                    Some(&w) => Outcome::Winner(w),
-                    None => Outcome::AllDead,
-                };
-                return RoundResult {
-                    outcome,
-                    cycles: cycle + 1,
-                    survivors: still_alive,
-                };
-            }
-            let _ = alive_count;
         }
         // Hit max_cycles: tie among all current survivors.
         let survivors: Vec<usize> = (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
@@ -212,13 +208,16 @@ mod tests {
     }
 
     #[test]
-    fn two_dats_tie_at_cycle_1() {
+    fn first_dat_loses_round_immediately() {
+        // Round-robin executes W1 first; it dies; with only one warrior
+        // alive (W2, which hasn't run yet), pmars ends the round
+        // immediately. W2 wins by default — even though it's also a DAT.
         let dat = assemble("DAT.F #0, #0\nEND\n").unwrap();
         let mut battle = Battle::new(8000, 1000, 8);
         battle.load(Some("a".into()), &dat, 0, 100).unwrap();
         battle.load(Some("b".into()), &dat, 100, 100).unwrap();
         let r = battle.run();
-        assert_eq!(r.outcome, Outcome::AllDead);
+        assert_eq!(r.outcome, Outcome::Winner(1));
         assert_eq!(r.cycles, 1);
     }
 }
