@@ -1,0 +1,275 @@
+//! Shared helpers for integration tests that use pmars as an oracle.
+//!
+//! The vendored pmars source lives in `doc/pmars-0.9.4/`. `scripts/build-pmars.sh`
+//! compiles it into `target/oracle/pmars`; this module wraps invocation and
+//! parses its listing output into a structured form we can diff against DMARS.
+//!
+//! We invoke pmars with `-A -r 2`:
+//! * `-A` emits ICWS'94 load-file format (numeric ORG, no labels, trailing `END`) —
+//!   the canonical form for byte-level comparison.
+//! * `-r 2` sets ROUNDS=2 so warriors like `pspace.red` whose `;assert ROUNDS > 1`
+//!   clause would otherwise fail the default `-r 1`.
+
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+pub fn repo_root() -> &'static Path {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        // CARGO_MANIFEST_DIR points at the crate root during tests.
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    })
+    .as_path()
+}
+
+pub fn warriors_dir() -> PathBuf {
+    repo_root().join("warriors")
+}
+
+/// Ensure pmars is built and return its path. First call per process does the
+/// build (via the shell script); subsequent calls are no-ops because the
+/// script is idempotent.
+pub fn pmars_path() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let script = repo_root().join("scripts/build-pmars.sh");
+        let status = Command::new(&script)
+            .status()
+            .unwrap_or_else(|e| panic!("failed to invoke {}: {e}", script.display()));
+        assert!(status.success(), "build-pmars.sh exited with {status}");
+        repo_root().join("target/oracle/pmars")
+    })
+    .as_path()
+}
+
+/// Run pmars in assembly-only mode against `warrior_path` and return the
+/// combined stdout+stderr.
+pub fn run_pmars_listing(warrior_path: &Path) -> String {
+    let output = Command::new(pmars_path())
+        .arg("-A")
+        .arg("-r")
+        .arg("2")
+        .arg(warrior_path)
+        .output()
+        .expect("pmars invocation failed");
+    let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+    combined.push_str(&String::from_utf8_lossy(&output.stderr));
+    combined
+}
+
+/// A single assembled instruction as pmars would emit it in `-r 0` mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instruction {
+    pub label: Option<String>,
+    pub opcode: String,
+    pub modifier: String,
+    pub a_mode: char,
+    pub a_value: i64,
+    pub b_mode: char,
+    pub b_value: i64,
+}
+
+/// Parsed pmars listing. In `-A` (load-file) mode `name`/`author`/`length`
+/// stay `None` because pmars omits the human-readable header; we keep those
+/// fields around for forward compatibility with the `-r 0` mode.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ListingOutput {
+    pub name: Option<String>,
+    pub author: Option<String>,
+    pub length: Option<usize>,
+    pub org: Option<OrgTarget>,
+    pub instructions: Vec<Instruction>,
+    pub warnings: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrgTarget {
+    /// `-r 0` listing mode prints a symbolic target (usually `START`).
+    Symbolic(String),
+    /// `-A` load-file mode prints a numeric target.
+    Numeric(i64),
+}
+
+/// Parse a pmars `-r 0` listing into a `ListingOutput`. Unknown lines are
+/// ignored; this is intentionally lenient so the parser remains useful on
+/// warriors that produce warnings or non-fatal assembler chatter.
+pub fn parse_listing(output: &str) -> ListingOutput {
+    let mut parsed = ListingOutput::default();
+    let mut collecting_error: Option<String> = None;
+
+    for raw_line in output.lines() {
+        // Warning/Error blocks span two lines: a header ("Warning in line ...")
+        // and an indented body. Stitch them back together for readability.
+        if let Some(rest) = raw_line.strip_prefix("Warning in line ") {
+            collecting_error = Some(format!("Warning in line {rest}"));
+            continue;
+        }
+        if let Some(rest) = raw_line.strip_prefix("Error in line ") {
+            collecting_error = Some(format!("Error in line {rest}"));
+            continue;
+        }
+        if let Some(collected) = collecting_error.take() {
+            // The body of a warning/error is indented; append and keep going.
+            if raw_line.trim_start().starts_with('\'') || raw_line.starts_with("        ") {
+                let combined = format!("{collected}\n{raw_line}");
+                if combined.contains("Warning") {
+                    parsed.warnings.push(combined);
+                } else {
+                    parsed.errors.push(combined);
+                }
+                continue;
+            } else {
+                // Not actually a continuation — put the header back and fall
+                // through to process this line normally.
+                if collected.starts_with("Warning") {
+                    parsed.warnings.push(collected);
+                } else {
+                    parsed.errors.push(collected);
+                }
+            }
+        }
+
+        if let Some(rest) = raw_line.strip_prefix("Program \"") {
+            // `Program "NAME" (length N) by "AUTHOR"`
+            if let Some((name, rest)) = rest.split_once("\" (length ") {
+                parsed.name = Some(name.to_string());
+                if let Some((len_s, rest)) = rest.split_once(") by \"") {
+                    parsed.length = len_s.parse().ok();
+                    if let Some(author) = rest.strip_suffix('\"') {
+                        parsed.author = Some(author.to_string());
+                    }
+                }
+            }
+            continue;
+        }
+
+        let trimmed = raw_line.trim_end();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        // ORG line: `       ORG      START` or `       ORG      42`
+        if let Some(target) = parse_org_line(trimmed) {
+            parsed.org = Some(target);
+            continue;
+        }
+
+        if let Some(inst) = parse_instruction_line(trimmed) {
+            parsed.instructions.push(inst);
+            continue;
+        }
+        // Unrecognized line — drop silently. Intentional: pmars emits footer
+        // lines like "Number of warnings: 1" that we don't want to surface.
+    }
+
+    if let Some(pending) = collecting_error {
+        // Unterminated error header — still record it for signal.
+        if pending.starts_with("Warning") {
+            parsed.warnings.push(pending);
+        } else {
+            parsed.errors.push(pending);
+        }
+    }
+
+    parsed
+}
+
+fn parse_org_line(line: &str) -> Option<OrgTarget> {
+    let trimmed = line.trim_start();
+    let rest = trimmed.strip_prefix("ORG")?;
+    let value = rest.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Ok(n) = value.parse::<i64>() {
+        Some(OrgTarget::Numeric(n))
+    } else {
+        // pmars uppercases the symbolic target ("START"). Keep it verbatim.
+        Some(OrgTarget::Symbolic(value.to_string()))
+    }
+}
+
+fn parse_instruction_line(line: &str) -> Option<Instruction> {
+    // pmars format (from disasm.c): "%-6s %3s%c%-2s %c%6d, %c%6d %4s"
+    //    label(6) ' ' opcode(3) '.' mod(2) ' ' amode avalue(6) ',' ' ' bmode bvalue(6) ' '(4)
+    // Label is right-padded to 6 chars, so the first 6 chars of the line are
+    // label or blanks. We still use permissive whitespace matching downstream
+    // because column widths vary if values overflow the %6d field.
+
+    if line.len() < 7 {
+        return None;
+    }
+
+    let label_field = &line[..6];
+    let after_label = &line[6..];
+    let label = {
+        let trimmed = label_field.trim();
+        if trimmed.is_empty() {
+            None
+        } else if trimmed.chars().next()?.is_ascii_alphabetic() {
+            Some(trimmed.to_string())
+        } else {
+            return None;
+        }
+    };
+
+    let rest = after_label.trim_start();
+    // Opcode (up to next '.')
+    let (opcode, after_opcode) = rest.split_once('.')?;
+    let opcode = opcode.trim().to_string();
+    if opcode.is_empty() || !opcode.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+
+    // Modifier: up to 2 uppercase letters, then whitespace
+    let mut iter = after_opcode.char_indices();
+    let mut mod_end = 0;
+    while let Some((i, c)) = iter.next() {
+        if c.is_ascii_alphabetic() {
+            mod_end = i + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if mod_end == 0 {
+        return None;
+    }
+    let modifier = after_opcode[..mod_end].to_string();
+    let after_mod = after_opcode[mod_end..].trim_start();
+
+    // A-field
+    let (a_mode, a_rest) = split_mode_symbol(after_mod)?;
+    let (a_value_str, after_a) = a_rest
+        .trim_start()
+        .split_once(',')
+        .map(|(v, r)| (v.trim(), r.trim_start()))?;
+    let a_value: i64 = a_value_str.parse().ok()?;
+
+    // B-field
+    let (b_mode, b_rest) = split_mode_symbol(after_a)?;
+    let b_value: i64 = b_rest.trim().split_whitespace().next()?.parse().ok()?;
+
+    Some(Instruction {
+        label,
+        opcode,
+        modifier,
+        a_mode,
+        a_value,
+        b_mode,
+        b_value,
+    })
+}
+
+fn split_mode_symbol(s: &str) -> Option<(char, &str)> {
+    let s = s.trim_start();
+    let ch = s.chars().next()?;
+    if matches!(ch, '#' | '$' | '@' | '<' | '>' | '*' | '{' | '}') {
+        Some((ch, &s[ch.len_utf8()..]))
+    } else {
+        None
+    }
+}

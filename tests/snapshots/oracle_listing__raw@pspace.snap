@@ -1,0 +1,11 @@
+---
+source: tests/oracle_listing.rs
+description: pmars -A -r 2 warriors/pspace.red
+expression: raw
+---
+       ORG          0
+       JMP.B  $     0, $     0     
+       JMP.B  $     0, $     0     
+       JMP.B  $     0, $     0     
+       JMP.B  $     0, $     0     
+       END

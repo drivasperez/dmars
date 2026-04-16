@@ -1,0 +1,39 @@
+---
+source: tests/oracle_listing.rs
+description: pmars -A -r 2 warriors/test_eval.red
+expression: parsed
+---
+ListingOutput {
+    name: None,
+    author: None,
+    length: None,
+    org: Some(
+        Numeric(
+            0,
+        ),
+    ),
+    instructions: [
+        Instruction {
+            label: None,
+            opcode: "MOV",
+            modifier: "I",
+            a_mode: '$',
+            a_value: 1,
+            b_mode: '$',
+            b_value: 7,
+        },
+        Instruction {
+            label: None,
+            opcode: "MOV",
+            modifier: "I",
+            a_mode: '$',
+            a_value: 0,
+            b_mode: '$',
+            b_value: 10,
+        },
+    ],
+    warnings: [
+        "Warning in line 5: ';assert 123456789012345678901 '\n        Invalid ';assert' parameter",
+    ],
+    errors: [],
+}
