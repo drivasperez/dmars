@@ -21,7 +21,7 @@ use clap::{Parser, Subcommand};
 use dmars::asm::encoder::Config;
 use dmars::asm::listing::{ListingOutput, OrgTarget};
 use dmars::asm::{AssembleError, assemble_with};
-use dmars::sim::{Cell, Core, LoadError, LoadedWarrior};
+use dmars::sim::{Battle, LoadError, Outcome, RoundResult};
 
 #[derive(Parser)]
 #[command(
@@ -247,6 +247,9 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
             u32::MAX
         )));
     }
+    if args.rounds <= 0 {
+        return Err(RunError::Config("rounds must be positive".into()));
+    }
     let core_size = args.core_size as u32;
     let cfg = args.assemble_config();
 
@@ -262,30 +265,58 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
 
     let positions = resolve_positions(&sources, core_size, args.min_distance, &args.positions)?;
 
-    let mut core = Core::new(core_size as usize);
-    let mut loaded = Vec::with_capacity(sources.len());
-    for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
-        let lw = core.load(listing, *pos, args.max_length as usize).map_err(|e| {
-            RunError::Load {
-                path: path.clone(),
-                source: e,
-            }
-        })?;
-        loaded.push((path.clone(), listing, lw));
+    // Tally: per-warrior wins, plus a tie counter.
+    let mut wins = vec![0u32; sources.len()];
+    let mut ties = 0u32;
+    let mut last_round_cycles = 0u64;
+
+    for round in 0..args.rounds {
+        let mut battle = Battle::new(
+            core_size as usize,
+            args.max_cycles as u64,
+            args.max_processes as u32,
+        );
+        for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
+            battle
+                .load(
+                    Some(path.display().to_string()),
+                    listing,
+                    *pos,
+                    args.max_length as usize,
+                )
+                .map_err(|e| RunError::Load {
+                    path: path.clone(),
+                    source: e,
+                })?;
+        }
+
+        if matches!(args.output, OutputFormat::Trace) {
+            return run_trace(battle, &sources, args.trace_cells, args.max_cycles as u64);
+        }
+
+        let result = battle.run();
+        last_round_cycles = result.cycles;
+        match result.outcome {
+            Outcome::Winner(w) => wins[w] += 1,
+            Outcome::Tie => ties += 1,
+            Outcome::AllDead => ties += 1,
+            Outcome::NoWarriors => return Err(RunError::Config("no warriors loaded".into())),
+        }
+        if !args.quiet && args.rounds > 1 {
+            eprintln!(
+                "round {}/{}: {} ({} cycles)",
+                round + 1,
+                args.rounds,
+                describe_outcome(&result, &sources),
+                result.cycles
+            );
+        }
     }
 
     match args.output {
-        OutputFormat::Trace => print_trace(&core, &loaded, args.trace_cells)?,
-        OutputFormat::Tally | OutputFormat::Json => {
-            // Execution lands in M2/M3. For now, surface that we loaded
-            // successfully so the CLI is exerciseable end-to-end.
-            eprintln!(
-                "dmars: simulator execution not yet implemented (loaded {} warrior(s) into core; \
-                 try --output trace to inspect)",
-                loaded.len()
-            );
-            return Err(RunError::NotImplemented);
-        }
+        OutputFormat::Trace => unreachable!("trace handled above"),
+        OutputFormat::Tally => print_tally(&wins, ties),
+        OutputFormat::Json => print_json(&wins, ties, args.rounds, last_round_cycles),
     }
     Ok(())
 }
@@ -310,42 +341,98 @@ fn resolve_positions(
     Ok(positions)
 }
 
-fn print_trace(
-    core: &Core,
-    loaded: &[(PathBuf, &ListingOutput, LoadedWarrior)],
+/// Trace mode: dump the loaded core, then step the battle one cycle at a
+/// time, printing PC + disasm for whichever warrior just executed.
+fn run_trace(
+    mut battle: Battle,
+    sources: &[(PathBuf, ListingOutput)],
     cells: usize,
+    max_cycles: u64,
 ) -> Result<(), RunError> {
+    use dmars::sim::disassemble;
     let mut out = io::stdout().lock();
-    for (path, _listing, lw) in loaded {
+    for (i, (path, _)) in sources.iter().enumerate() {
+        let w = &battle.warriors()[i];
         writeln!(
             out,
-            "warrior {} loaded at {} (length {}, start_pc {})",
+            "warrior {i}: {} loaded at {} (length {})",
             path.display(),
-            lw.position,
-            lw.length,
-            lw.start_pc
+            w.position,
+            w.length
         )
         .map_err(RunError::Write)?;
     }
-    let n = cells.min(core.size());
+    let n = cells.min(battle.core().size());
     writeln!(out, "core[0..{n}]:").map_err(RunError::Write)?;
     for addr in 0..n {
-        let cell = core.get(addr as u32);
-        writeln!(out, "{addr:6}  {}", format_cell(cell)).map_err(RunError::Write)?;
+        let cell = battle.core().get(addr as u32);
+        writeln!(out, "  {addr:6}  {}", disassemble(cell)).map_err(RunError::Write)?;
+    }
+    writeln!(out, "execution:").map_err(RunError::Write)?;
+    // Reach into Battle via its public API. We need fine-grained per-step
+    // control; the convenience `Battle::run` doesn't expose intermediate
+    // state, so we duplicate its scheduling logic here for trace.
+    // (If trace output ever moves elsewhere, factor a generator out of
+    // Battle::run.)
+    let n_warriors = battle.warriors().len();
+    let single = n_warriors == 1;
+    'outer: for cycle in 0..max_cycles {
+        for wid in 0..n_warriors {
+            let Some((pc, _outcome, processes)) = battle.step_one(wid) else {
+                continue;
+            };
+            writeln!(
+                out,
+                "  cycle {cycle:>5} W{wid} pc={pc:>5} {}    [procs={processes}]",
+                disassemble(battle.core().get(pc))
+            )
+            .map_err(RunError::Write)?;
+        }
+        let alive = battle.alive_count();
+        if (single && alive == 0) || (!single && alive <= 1) {
+            writeln!(out, "  round ended at cycle {cycle}").map_err(RunError::Write)?;
+            break 'outer;
+        }
     }
     Ok(())
 }
 
-fn format_cell(cell: Cell) -> String {
-    format!(
-        "{}.{:<2} {}{:<6} {}{:<6}",
-        cell.op().name(),
-        cell.modifier().name(),
-        cell.a_mode().glyph(),
-        cell.a,
-        cell.b_mode().glyph(),
-        cell.b
-    )
+fn print_tally(wins: &[u32], ties: u32) {
+    let parts: Vec<String> = wins.iter().map(|w| w.to_string()).collect();
+    println!("{} {}", parts.join(" "), ties);
+}
+
+fn print_json(wins: &[u32], ties: u32, rounds: i64, last_cycles: u64) {
+    let mut s = String::from("{\"rounds\":");
+    s.push_str(&rounds.to_string());
+    s.push_str(",\"wins\":[");
+    for (i, w) in wins.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&w.to_string());
+    }
+    s.push_str("],\"ties\":");
+    s.push_str(&ties.to_string());
+    s.push_str(",\"last_round_cycles\":");
+    s.push_str(&last_cycles.to_string());
+    s.push('}');
+    println!("{s}");
+}
+
+fn describe_outcome(r: &RoundResult, sources: &[(PathBuf, ListingOutput)]) -> String {
+    match r.outcome {
+        Outcome::Winner(w) => {
+            let name = sources
+                .get(w)
+                .map(|(p, _)| p.display().to_string())
+                .unwrap_or_else(|| format!("W{w}"));
+            format!("winner {name}")
+        }
+        Outcome::Tie => "tie".into(),
+        Outcome::AllDead => "all dead".into(),
+        Outcome::NoWarriors => "no warriors".into(),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -371,7 +458,5 @@ enum RunError {
     },
     #[error("config: {0}")]
     Config(String),
-    #[error("simulator execution is not yet implemented")]
-    NotImplemented,
 }
 

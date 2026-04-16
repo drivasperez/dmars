@@ -3,10 +3,14 @@
 //! oracle-comparable, but uses Rust idioms (packed Cell, dispatch table,
 //! per-warrior ring buffers).
 
+pub mod battle;
 pub mod cell;
 pub mod core;
+pub mod exec;
 pub mod warrior;
 
+pub use battle::{Battle, Outcome, RoundResult, run_round};
 pub use cell::{Cell, Mode, Modifier, Op};
 pub use core::{Core, LoadError, LoadedWarrior};
+pub use exec::{StepOutcome, disassemble, step};
 pub use warrior::Warrior;

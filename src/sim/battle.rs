@@ -1,0 +1,224 @@
+//! Round-execution loop. Owns a `Core` and a set of `Warrior`s and runs
+//! them under round-robin scheduling until either one warrior survives or
+//! the cycle budget is exhausted.
+//!
+//! Scheduling matches pmars's intent: each round-robin pass gives every
+//! living warrior exactly one process-execution. A round ends when fewer
+//! than two warriors remain alive (one wins) or when `max_cycles` passes
+//! have completed (tie among survivors).
+
+use std::path::PathBuf;
+
+use crate::asm::listing::ListingOutput;
+use crate::sim::core::{Core, LoadError};
+use crate::sim::exec::{StepOutcome, step};
+use crate::sim::warrior::Warrior;
+
+#[derive(Debug)]
+pub struct Battle {
+    core: Core,
+    warriors: Vec<Warrior>,
+    max_cycles: u64,
+    max_processes: u32,
+}
+
+impl Battle {
+    pub fn new(core_size: usize, max_cycles: u64, max_processes: u32) -> Self {
+        Self {
+            core: Core::new(core_size),
+            warriors: Vec::new(),
+            max_cycles,
+            max_processes,
+        }
+    }
+
+    pub fn core(&self) -> &Core {
+        &self.core
+    }
+
+    pub fn warriors(&self) -> &[Warrior] {
+        &self.warriors
+    }
+
+    /// Load a warrior at `position`. Returns the assigned warrior id.
+    pub fn load(
+        &mut self,
+        name: Option<String>,
+        listing: &ListingOutput,
+        position: u32,
+        max_length: usize,
+    ) -> Result<usize, LoadError> {
+        let id = self.warriors.len();
+        let loaded = self.core.load(listing, position, max_length)?;
+        self.warriors
+            .push(Warrior::new(id, name, loaded, self.max_processes));
+        Ok(id)
+    }
+
+    /// Single warrior, single step. Used by the trace driver. Returns
+    /// `(pc, outcome, processes_after)` or `None` if the warrior was dead.
+    pub fn step_one(&mut self, wid: usize) -> Option<(u32, StepOutcome, u32)> {
+        if !self.warriors[wid].is_alive() {
+            return None;
+        }
+        let pc = self.warriors[wid].pop().unwrap();
+        let outcome = step(&mut self.core, &mut self.warriors[wid], pc);
+        Some((pc, outcome, self.warriors[wid].processes()))
+    }
+
+    /// Number of warriors still alive.
+    pub fn alive_count(&self) -> usize {
+        self.warriors.iter().filter(|w| w.is_alive()).count()
+    }
+
+    /// Run one round to completion. Returns the result.
+    pub fn run(&mut self) -> RoundResult {
+        let n = self.warriors.len();
+        if n == 0 {
+            return RoundResult {
+                outcome: Outcome::NoWarriors,
+                cycles: 0,
+                survivors: vec![],
+            };
+        }
+        let single_warrior = n == 1;
+        for cycle in 0..self.max_cycles {
+            let mut alive_count = 0usize;
+            for wid in 0..n {
+                if !self.warriors[wid].is_alive() {
+                    continue;
+                }
+                alive_count += 1;
+                let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
+                let outcome = step(&mut self.core, &mut self.warriors[wid], pc);
+                if outcome == StepOutcome::Died && self.warriors[wid].is_alive() {
+                    // One process died; warrior still has others.
+                }
+            }
+            // Count live after this pass.
+            let still_alive: Vec<usize> = (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
+            // Single-warrior round ends the moment the warrior is dead.
+            if single_warrior && still_alive.is_empty() {
+                return RoundResult {
+                    outcome: Outcome::AllDead,
+                    cycles: cycle + 1,
+                    survivors: vec![],
+                };
+            }
+            // Multi-warrior round ends when < 2 alive.
+            if !single_warrior && still_alive.len() <= 1 {
+                let outcome = match still_alive.first() {
+                    Some(&w) => Outcome::Winner(w),
+                    None => Outcome::AllDead,
+                };
+                return RoundResult {
+                    outcome,
+                    cycles: cycle + 1,
+                    survivors: still_alive,
+                };
+            }
+            let _ = alive_count;
+        }
+        // Hit max_cycles: tie among all current survivors.
+        let survivors: Vec<usize> = (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
+        let outcome = if single_warrior {
+            if survivors.is_empty() {
+                Outcome::AllDead
+            } else {
+                Outcome::Winner(0)
+            }
+        } else {
+            Outcome::Tie
+        };
+        RoundResult {
+            outcome,
+            cycles: self.max_cycles,
+            survivors,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundResult {
+    pub outcome: Outcome,
+    pub cycles: u64,
+    pub survivors: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Winner(usize),
+    Tie,
+    AllDead,
+    NoWarriors,
+}
+
+/// Convenience for the CLI: load a list of (name, listing, position) and
+/// run a single round.
+pub fn run_round(
+    core_size: usize,
+    max_cycles: u64,
+    max_processes: u32,
+    max_length: usize,
+    warriors: &[(PathBuf, &ListingOutput, u32)],
+) -> Result<(Battle, RoundResult), LoadError> {
+    let mut battle = Battle::new(core_size, max_cycles, max_processes);
+    for (path, listing, pos) in warriors {
+        let name = Some(path.display().to_string());
+        battle.load(name, listing, *pos, max_length)?;
+    }
+    let result = battle.run();
+    Ok((battle, result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asm::assemble;
+
+    #[test]
+    fn dat_warrior_dies_immediately() {
+        let listing = assemble("DAT.F #0, #0\nEND\n").unwrap();
+        let mut battle = Battle::new(8000, 1000, 8);
+        battle.load(None, &listing, 0, 100).unwrap();
+        let r = battle.run();
+        assert_eq!(r.outcome, Outcome::AllDead);
+        assert_eq!(r.cycles, 1);
+    }
+
+    #[test]
+    fn imp_survives_max_cycles() {
+        let listing = assemble("MOV.I $0, $1\nEND\n").unwrap();
+        let mut battle = Battle::new(8000, 100, 8);
+        battle.load(None, &listing, 0, 100).unwrap();
+        let r = battle.run();
+        assert_eq!(r.outcome, Outcome::Winner(0));
+        assert_eq!(r.cycles, 100);
+    }
+
+    #[test]
+    fn imp_vs_dat_imp_wins() {
+        let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
+        let dat = assemble("DAT.F #0, #0\nEND\n").unwrap();
+        let mut battle = Battle::new(8000, 1000, 8);
+        battle.load(Some("imp".into()), &imp, 0, 100).unwrap();
+        battle.load(Some("dat".into()), &dat, 100, 100).unwrap();
+        let r = battle.run();
+        assert_eq!(r.outcome, Outcome::Winner(0));
+        // imp doesn't bomb dat; dat dies on its own first cycle.
+        // Round-robin pass 1: imp runs (Continue), then dat runs (Died).
+        // After cycle 1: dat dead, only 1 alive → round ends.
+        assert_eq!(r.cycles, 1);
+    }
+
+    #[test]
+    fn two_dats_tie_at_cycle_1() {
+        let dat = assemble("DAT.F #0, #0\nEND\n").unwrap();
+        let mut battle = Battle::new(8000, 1000, 8);
+        battle.load(Some("a".into()), &dat, 0, 100).unwrap();
+        battle.load(Some("b".into()), &dat, 100, 100).unwrap();
+        let r = battle.run();
+        assert_eq!(r.outcome, Outcome::AllDead);
+        assert_eq!(r.cycles, 1);
+    }
+}
