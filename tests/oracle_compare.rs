@@ -65,7 +65,6 @@ fn test_eval() {
 }
 
 #[test]
-#[ignore = "needs EQU support in expander"]
 fn rave() {
     compare_for("rave");
 }

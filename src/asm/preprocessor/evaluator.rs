@@ -17,8 +17,6 @@ use crate::assembler::lexer::Lexer;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EvalError {
-    #[error("undefined symbol '{0}'")]
-    UndefinedSymbol(String),
     #[error("lex error: {0:?}")]
     Lex(String),
     #[error("arithmetic error: {0:?}")]
@@ -66,20 +64,19 @@ fn substitute_identifiers(text: &str, symbols: &impl Symbols) -> Result<String, 
                 i += 1;
             }
             let name = &text[start..i];
-            if name.len() > 1 {
-                match symbols.resolve(name) {
-                    Some(v) => {
-                        // Always wrap in parens so unary signs don't glue
-                        // to neighbouring operators unexpectedly (e.g.
-                        // `foo` = -5 inside `x-foo` becomes `x-(-5)`).
-                        out.push('(');
-                        out.push_str(&v.to_string());
-                        out.push(')');
-                    }
-                    None => return Err(EvalError::UndefinedSymbol(name.to_string())),
+            // Substitute anything we know about (labels of any length,
+            // predefined constants). Unknown identifiers pass through: single
+            // chars become register variables in arith_eval, multi-char
+            // unknowns will fail there with a clearer downstream error.
+            match symbols.resolve(name) {
+                Some(v) => {
+                    // Parens keep unary signs from tangling with neighbours:
+                    // `x-foo` where foo=-5 becomes `x-(-5)`, not `x--5`.
+                    out.push('(');
+                    out.push_str(&v.to_string());
+                    out.push(')');
                 }
-            } else {
-                out.push_str(name);
+                None => out.push_str(name),
             }
         } else {
             out.push(b as char);
@@ -128,9 +125,12 @@ mod tests {
     }
 
     #[test]
-    fn undefined_symbol_errors() {
-        let err = evaluate("missing + 1", &syms(&[])).unwrap_err();
-        assert!(matches!(err, EvalError::UndefinedSymbol(s) if s == "missing"));
+    fn unknown_symbol_passes_through() {
+        // pmars's trav2 passes unknown idents through to eval_expr, which
+        // then treats single-char ones as registers and errors on multi-char
+        // ones. We do the same; test that a multi-char unknown produces a
+        // downstream error (shape doesn't matter, just that it fails).
+        assert!(evaluate("missing + 1", &syms(&[])).is_err());
     }
 
     #[test]

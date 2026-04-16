@@ -21,15 +21,67 @@ use crate::asm::{
     },
 };
 
-/// Assembler configuration. Matches pmars defaults.
+/// Assembler configuration. Fields mirror pmars's predefined-constant
+/// table (see `addpredefs` in `asm.c`); values default to the same numbers
+/// pmars ships with so compatibility is the out-of-the-box behaviour.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
     pub core_size: i64,
+    pub max_processes: i64,
+    pub max_cycles: i64,
+    pub max_length: i64,
+    pub min_distance: i64,
+    pub version: i64,
+    pub warriors: i64,
+    pub rounds: i64,
+    pub read_limit: i64,
+    pub write_limit: i64,
+    pub pspace_size: i64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { core_size: 8000 }
+        let core_size = 8000;
+        Self {
+            core_size,
+            max_processes: 8000,
+            max_cycles: 80000,
+            max_length: 100,
+            min_distance: 100,
+            // pmars 0.9.4 → 94
+            version: 94,
+            warriors: 2,
+            // Oracle harness runs pmars with `-r 2`, so match to keep
+            // ROUNDS-dependent warriors (e.g. pspace.red) in agreement.
+            rounds: 2,
+            read_limit: core_size,
+            write_limit: core_size,
+            pspace_size: core_size / 16,
+        }
+    }
+}
+
+impl Config {
+    /// Snapshot the config as a text-macro table, matching pmars's
+    /// `addpredefs`: each predefined constant is an `RTEXT` symbol whose
+    /// body is the decimal representation of its value, so it gets
+    /// substituted in pass 1 like any EQU. This keeps them out of the
+    /// label table, where they would otherwise be (incorrectly) treated
+    /// as addresses and relativised against the current line.
+    pub fn predefined_macros(&self) -> HashMap<String, String> {
+        let mut m = HashMap::new();
+        m.insert("CORESIZE".to_string(), self.core_size.to_string());
+        m.insert("MAXPROCESSES".to_string(), self.max_processes.to_string());
+        m.insert("MAXCYCLES".to_string(), self.max_cycles.to_string());
+        m.insert("MAXLENGTH".to_string(), self.max_length.to_string());
+        m.insert("MINDISTANCE".to_string(), self.min_distance.to_string());
+        m.insert("VERSION".to_string(), self.version.to_string());
+        m.insert("WARRIORS".to_string(), self.warriors.to_string());
+        m.insert("ROUNDS".to_string(), self.rounds.to_string());
+        m.insert("READLIMIT".to_string(), self.read_limit.to_string());
+        m.insert("WRITELIMIT".to_string(), self.write_limit.to_string());
+        m.insert("PSPACESIZE".to_string(), self.pspace_size.to_string());
+        m
     }
 }
 
@@ -44,11 +96,14 @@ pub enum EncodeError {
 }
 
 pub fn encode(program: &ExpandedProgram, config: Config) -> Result<ListingOutput, EncodeError> {
-    let symbols = collect_labels(program)?;
+    let symbols = collect_labels(program, &config)?;
     emit_listing(program, &symbols, config)
 }
 
-fn collect_labels(program: &ExpandedProgram) -> Result<HashMap<String, i64>, EncodeError> {
+fn collect_labels(
+    program: &ExpandedProgram,
+    _config: &Config,
+) -> Result<HashMap<String, i64>, EncodeError> {
     let mut symbols: HashMap<String, i64> = HashMap::new();
     let mut address: i64 = 0;
     for line in &program.lines {
@@ -183,19 +238,22 @@ fn parse_instruction(text: &str) -> Result<ParsedInstruction, EncodeError> {
         return Err(EncodeError::MissingOpcode(text.to_string()));
     }
 
-    // Opcode runs until '.', whitespace, or end of string.
+    // Opcode: leading alphabetic chars only. Stops at any non-alpha (space,
+    // `.`, a sigil, etc.).
     let opcode_end = trimmed
         .char_indices()
-        .find(|(_, c)| *c == '.' || c.is_ascii_whitespace())
+        .find(|(_, c)| !c.is_ascii_alphabetic())
         .map(|(i, _)| i)
         .unwrap_or(trimmed.len());
     let opcode = trimmed[..opcode_end].to_string();
     if opcode.is_empty() {
         return Err(EncodeError::MissingOpcode(text.to_string()));
     }
-    let mut rest = &trimmed[opcode_end..];
+    let mut rest = trimmed[opcode_end..].trim_start();
 
-    // Optional modifier: `.` then up to 2 alphabetic chars.
+    // Optional modifier: `.` (after arbitrary whitespace) then 1–2 alpha.
+    // The expander renders tokens space-separated, so `sub.f` comes through
+    // as `sub . f` — tolerate both formats.
     let modifier = if let Some(stripped) = rest.strip_prefix('.') {
         let after_dot = stripped.trim_start();
         let mod_end = after_dot

@@ -29,6 +29,12 @@ pub fn assemble_with(
     let tokens = lexer.tokens();
     let normalized = preprocessor::normalize::NormalizedWarriorFile::from_tokens(tokens.clone())?;
     let blocks = preprocessor::block_builder::build_blocks(&tokens, normalized.lines(), source)?;
-    let program = preprocessor::expander::expand(source, &blocks, &tokens, normalized.lines())?;
+    let program = preprocessor::expander::expand_with_macros(
+        source,
+        &blocks,
+        &tokens,
+        normalized.lines(),
+        config.predefined_macros(),
+    )?;
     Ok(encoder::encode(&program, config)?)
 }

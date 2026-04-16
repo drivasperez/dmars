@@ -7,15 +7,18 @@
 //!   * Labels collected statefully in `pending_labels` until a "definer"
 //!     (opcode, EQU, FOR, ORG/END/PIN) consumes them.
 //!   * EQU bindings attach every pending label as an alias for the same body.
+//!   * EQU references substitute *text*, recursively, at use-time (matching
+//!     pMARS's `equsub`). Bodies are stored verbatim so forward references
+//!     resolve correctly at reference time, not definition time.
 //!   * `;assert` directives are processed where they appear in comments.
 //!
-//! Scope of the current implementation: we only handle code-lines and the
-//! `ORG` / `END` / `PIN` pseudo-opcodes. `EQU` and `FOR` still return an
-//! explicit `unimplemented` error so callers know they're unsupported —
-//! adding them is the next milestone.
+//! Scope of the current implementation: code-lines, EQU, ORG/END/PIN.
+//! FOR still returns an explicit not-yet-supported error.
 //!
 //! The output text is *not* yet free of symbol references: labels still appear
-//! literally in operands. Resolution happens in `label_resolver`.
+//! literally in operands. Label-to-address resolution happens in `encoder`.
+use std::collections::HashMap;
+
 use crate::asm::{
     preprocessor::{
         block_builder::Block,
@@ -67,7 +70,22 @@ pub fn expand(
     tokens: &[PToken],
     lines: &[PLine],
 ) -> PreprocessorResult<ExpandedProgram> {
+    expand_with_macros(source, blocks, tokens, lines, HashMap::new())
+}
+
+/// Like [`expand`], but seeds the text-macro table with `initial_macros`
+/// first — caller supplies e.g. `Config::predefined_macros()` here so
+/// `CORESIZE`, `ROUNDS`, etc. substitute textually in pass 1 (matching
+/// pmars's `addpredefs`).
+pub fn expand_with_macros(
+    source: &str,
+    blocks: &[Block],
+    tokens: &[PToken],
+    lines: &[PLine],
+    initial_macros: HashMap<String, String>,
+) -> PreprocessorResult<ExpandedProgram> {
     let mut expander = Expander::new(source, tokens, lines);
+    expander.text_macros = initial_macros;
     expander.process_blocks(blocks)?;
     Ok(ExpandedProgram { lines: expander.output })
 }
@@ -78,6 +96,9 @@ struct Expander<'s> {
     lines: &'s [PLine],
     /// Labels accumulated from label-only lines waiting to be attached.
     pending_labels: Vec<String>,
+    /// EQU name → body text. Multiple names can point at the same body when
+    /// a label-only line precedes the EQU.
+    text_macros: HashMap<String, String>,
     output: Vec<ExpandedLine>,
 }
 
@@ -88,6 +109,7 @@ impl<'s> Expander<'s> {
             tokens,
             lines,
             pending_labels: Vec::new(),
+            text_macros: HashMap::new(),
             output: Vec::new(),
         }
     }
@@ -98,15 +120,29 @@ impl<'s> Expander<'s> {
                 Block::Code { line_idx, span } => {
                     self.process_code(*line_idx as usize, *span)?;
                 }
-                Block::Equ { .. } | Block::For { .. } => {
-                    // Deliberately surfaced as an error rather than silently
-                    // mis-handled: this pipeline is being built up
-                    // warrior-by-warrior against the pmars oracle, and a
-                    // loud failure is clearer than a wrong assembled output.
+                Block::Equ { name, body, .. } => {
+                    self.process_equ(name, body)?;
+                }
+                Block::For { .. } => {
                     return Err(PreprocessorError::ExpressionError(
-                        "EQU/FOR not yet supported in expander".to_string(),
+                        "FOR not yet supported in expander".to_string(),
                     ));
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Register an EQU binding. Every currently-pending label becomes an
+    /// alias for this body alongside the explicit name, matching pMARS's
+    /// `equtbl` (one `ref_st` with a `grp_st` chain of names).
+    fn process_equ(&mut self, name: &str, body: &PToken) -> PreprocessorResult<()> {
+        let body_text = body.text(self.source).trim().to_string();
+        let mut names: Vec<String> = std::mem::take(&mut self.pending_labels);
+        names.push(name.to_string());
+        for alias in names {
+            if self.text_macros.insert(alias.clone(), body_text.clone()).is_some() {
+                return Err(PreprocessorError::LabelRedefinition(alias));
             }
         }
         Ok(())
@@ -158,7 +194,8 @@ impl<'s> Expander<'s> {
         let first = &rest[0];
         match first.kind {
             PTokenKind::Opcode => {
-                let text = render_tokens(rest, self.source);
+                let raw = render_tokens(rest, self.source);
+                let text = self.expand_macros(&raw)?;
                 let labels = std::mem::take(&mut self.pending_labels);
                 self.output.push(ExpandedLine {
                     labels,
@@ -178,11 +215,12 @@ impl<'s> Expander<'s> {
                     }),
                     "END" => {
                         let labels = std::mem::take(&mut self.pending_labels);
-                        let expr_text = render_tokens(&rest[1..], self.source);
-                        let expr = if expr_text.trim().is_empty() {
+                        let raw = render_tokens(&rest[1..], self.source);
+                        let expanded = self.expand_macros(&raw)?;
+                        let expr = if expanded.trim().is_empty() {
                             None
                         } else {
-                            Some(expr_text.trim().to_string())
+                            Some(expanded.trim().to_string())
                         };
                         self.output.push(ExpandedLine {
                             labels,
@@ -214,7 +252,8 @@ impl<'s> Expander<'s> {
         build: impl FnOnce(String) -> ExpandedContent,
     ) -> PreprocessorResult<()> {
         let labels = std::mem::take(&mut self.pending_labels);
-        let expr_text = render_tokens(&rest[1..], self.source).trim().to_string();
+        let raw = render_tokens(&rest[1..], self.source);
+        let expr_text = self.expand_macros(&raw)?.trim().to_string();
         self.output.push(ExpandedLine {
             labels,
             content: build(expr_text),
@@ -222,6 +261,63 @@ impl<'s> Expander<'s> {
         });
         Ok(())
     }
+
+    /// Recursively replace every identifier that names an EQU binding with
+    /// its body text, detecting cycles. Non-EQU identifiers (labels, FOR
+    /// counters, register variables) pass through untouched — they're
+    /// resolved later by the evaluator.
+    fn expand_macros(&self, text: &str) -> PreprocessorResult<String> {
+        let mut visit: Vec<String> = Vec::new();
+        expand_text(text, &self.text_macros, &mut visit)
+    }
+}
+
+fn expand_text(
+    text: &str,
+    macros: &HashMap<String, String>,
+    visit: &mut Vec<String>,
+) -> PreprocessorResult<String> {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if is_ident_start(b) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_ident_continue(bytes[i]) {
+                i += 1;
+            }
+            let name = &text[start..i];
+            if let Some(body) = macros.get(name) {
+                if visit.iter().any(|v| v == name) {
+                    return Err(PreprocessorError::CircularEquDefinition(name.to_string()));
+                }
+                visit.push(name.to_string());
+                let expanded = expand_text(body, macros, visit)?;
+                visit.pop();
+                // Parenthesise to keep the substituted body from tangling
+                // with surrounding operators (e.g. `-FOO` where FOO=`a+b`).
+                out.push('(');
+                out.push_str(&expanded);
+                out.push(')');
+            } else {
+                out.push_str(name);
+            }
+        } else {
+            out.push(b as char);
+            i += 1;
+        }
+    }
+    Ok(out)
+}
+
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+fn is_ident_continue(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 /// Render a slice of tokens back to a string with every token separated by
@@ -311,8 +407,57 @@ mod tests {
     }
 
     #[test]
-    fn equ_is_unsupported_for_now() {
-        let err = expand_source("x equ 5\nmov x, 2\n").unwrap_err();
-        assert!(matches!(err, PreprocessorError::ExpressionError(_)));
+    fn equ_substitutes_in_instruction_text() {
+        let program = expand_source("N equ 5\nmov N, N\n").unwrap();
+        assert_eq!(program.lines.len(), 1);
+        match &program.lines[0].content {
+            ExpandedContent::Instruction { text } => {
+                // Body "5" gets wrapped in parens on substitution.
+                assert_eq!(text, "mov (5) , (5)");
+            }
+            other => panic!("expected instruction, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn equ_recursive_substitution() {
+        let program = expand_source("A equ 1\nB equ A+A\nmov B, 0\n").unwrap();
+        match &program.lines[0].content {
+            ExpandedContent::Instruction { text } => {
+                assert_eq!(text, "mov ((1)+(1)) , 0");
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn equ_forward_reference_resolves_at_use_time() {
+        // pmars stores EQU bodies verbatim; the forward-ref to A only has
+        // to be defined by the time B is *referenced*, not *defined*.
+        let program = expand_source("B equ A+1\nA equ 5\nmov B, 0\n").unwrap();
+        match &program.lines[0].content {
+            ExpandedContent::Instruction { text } => {
+                assert_eq!(text, "mov ((5)+1) , 0");
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn equ_circular_is_detected() {
+        let err = expand_source("A equ B\nB equ A\nmov A, 0\n").unwrap_err();
+        assert!(matches!(err, PreprocessorError::CircularEquDefinition(_)));
+    }
+
+    #[test]
+    fn pending_labels_alias_equ() {
+        // `foo\nbar equ 5` — both `foo` and `bar` name the same text macro.
+        let program = expand_source("foo\nbar equ 5\nmov foo, bar\n").unwrap();
+        match &program.lines[0].content {
+            ExpandedContent::Instruction { text } => {
+                assert_eq!(text, "mov (5) , (5)");
+            }
+            _ => panic!(),
+        }
     }
 }
