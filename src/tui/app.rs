@@ -96,6 +96,43 @@ pub struct App {
     /// Focus mode hides the right-hand panel column so the core
     /// grid takes the whole body. Toggled by `f`.
     focus_mode: bool,
+    /// Which palette the core grid paints cells with.
+    overlay: Overlay,
+}
+
+/// Core-grid color schemes. Cycled with `v`.
+///
+///   Owner (default): warrior color, brightness = recency.
+///   Heat: single-hue gradient by recency (hot → cold), ignoring
+///     warrior identity. Good for spotting activity at a glance
+///     without being distracted by team colors.
+///   Queue: purple intensity proportional to how many queued PCs
+///     currently land on each cell — highlights where imminent
+///     execution is piling up, especially for SPL-heavy warriors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Overlay {
+    #[default]
+    Owner,
+    Heat,
+    Queue,
+}
+
+impl Overlay {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Heat => "heat",
+            Self::Queue => "queue",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Owner => Self::Heat,
+            Self::Heat => Self::Queue,
+            Self::Queue => Self::Owner,
+        }
+    }
 }
 
 impl App {
@@ -117,11 +154,16 @@ impl App {
             inspect_open: false,
             grid_cols_hint: Cell::new(0),
             focus_mode: false,
+            overlay: Overlay::default(),
         }
     }
 
     pub fn focus_mode(&self) -> bool {
         self.focus_mode
+    }
+
+    pub fn overlay(&self) -> Overlay {
+        self.overlay
     }
 
     pub fn cursor_addr(&self) -> u32 {
@@ -352,6 +394,10 @@ impl App {
                     "pc break @ {addr} {}",
                     if on { "set" } else { "cleared" }
                 ));
+            }
+            Action::CycleOverlay => {
+                self.overlay = self.overlay.next();
+                self.palette_feedback = Some(format!("overlay: {}", self.overlay.label()));
             }
         }
     }

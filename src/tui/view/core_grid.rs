@@ -18,9 +18,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Widget;
 
-use crate::sim::Cell;
-
-use super::super::app::{App, NEVER_TOUCHED, NO_OWNER};
+use super::super::app::{App, NEVER_TOUCHED, NO_OWNER, Overlay};
 use super::super::theme::{Age, cell_color};
 
 /// Thin wrapper around `&App` so this remains usable as a ratatui
@@ -117,13 +115,39 @@ impl Widget for CoreGrid<'_> {
         // the cursor reads as "UI chrome" rather than a new
         // warrior or a hot exec pointer.
         const CURSOR_COLOR: ratatui::style::Color = ratatui::style::Color::Rgb(255, 80, 210);
+
+        // Precompute anything the overlay path needs that's the
+        // same for every cell — queue-density in particular is
+        // O(total_queued_pcs) to build and we don't want it inside
+        // the per-cell loop.
+        let overlay = self.app.overlay();
+        let queue_density: Vec<u8> = if matches!(overlay, Overlay::Queue) {
+            let mut d = vec![0u8; core_size];
+            for w in battle.warriors() {
+                for pc in w.queue_snapshot() {
+                    let i = pc as usize;
+                    if i < d.len() {
+                        d[i] = d[i].saturating_add(1);
+                    }
+                }
+            }
+            d
+        } else {
+            Vec::new()
+        };
         for cy in 0..layout.char_rows {
             for cx in 0..layout.cols {
                 // Two simulator cells per terminal cell.
                 let top_addr = (cy as usize * 2) * layout.cols as usize + cx as usize;
                 let bot_addr = top_addr + layout.cols as usize;
-                let mut fg = color_for(top_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]);
-                let mut bg = color_for(bot_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]);
+                let mut fg = overlay_color(
+                    overlay, top_addr, owners, last_touched, now,
+                    &exec_pcs[..exec_n], &queue_density,
+                );
+                let mut bg = overlay_color(
+                    overlay, bot_addr, owners, last_touched, now,
+                    &exec_pcs[..exec_n], &queue_density,
+                );
 
                 // The `▀` half-block renders fg as the top pixel,
                 // bg as the bottom pixel, so the cursor highlight
@@ -146,18 +170,19 @@ impl Widget for CoreGrid<'_> {
     }
 }
 
-fn color_for(
+fn overlay_color(
+    overlay: Overlay,
     addr: usize,
-    cells: &[Cell],
     owners: &[u8],
     last_touched: &[u64],
     now: u64,
     exec_pcs: &[(u32, u8)],
+    queue_density: &[u8],
 ) -> ratatui::style::Color {
-    if addr >= cells.len() {
-        return ratatui::style::Color::Black;
+    use ratatui::style::Color;
+    if addr >= owners.len() {
+        return Color::Black;
     }
-    // Is this address the next PC for some warrior?
     let exec = exec_pcs.iter().any(|(pc, _)| *pc as usize == addr);
     let touched = last_touched[addr];
     let age = if exec {
@@ -165,20 +190,45 @@ fn color_for(
     } else if touched == NEVER_TOUCHED {
         Age::Dead
     } else if now == touched {
-        // Just-executed (M7.6 exec flash): lights up brightest
-        // for exactly one tick. Next tick it decays via the
-        // normal Fresh/Recent ramp.
         Age::Exec
     } else {
         Age::from_cycles_ago(now.saturating_sub(touched))
     };
-    let owner = owners[addr];
-    let wid = if owner == NO_OWNER {
-        None
-    } else {
-        Some(owner as usize)
-    };
-    cell_color(wid, age)
+    match overlay {
+        Overlay::Owner => {
+            let owner = owners[addr];
+            let wid = if owner == NO_OWNER { None } else { Some(owner as usize) };
+            cell_color(wid, age)
+        }
+        Overlay::Heat => {
+            // Single-hue heatmap: cold = near-black, hot = orange-
+            // red. Skip warrior identity entirely. Brightness maps
+            // from Age.
+            let k = age.brightness();
+            let r = (255.0 * k) as u8;
+            let g = (80.0 * k) as u8;
+            let b = (20.0 * k) as u8;
+            Color::Rgb(r, g, b)
+        }
+        Overlay::Queue => {
+            // Purple ramp: 0 queued = dark, more = brighter. Cap
+            // visual growth at 8 queued PCs per cell — beyond that
+            // it's just "very crowded".
+            let d = queue_density.get(addr).copied().unwrap_or(0);
+            if d == 0 {
+                // Fall back to a dim owner tint so the grid isn't
+                // featureless when nothing's queued.
+                let owner = owners[addr];
+                let wid = if owner == NO_OWNER { None } else { Some(owner as usize) };
+                return cell_color(wid, Age::Dead);
+            }
+            let k = ((d as f32).min(8.0) / 8.0).clamp(0.2, 1.0);
+            let r = (180.0 * k) as u8;
+            let g = (60.0 * k) as u8;
+            let b = (220.0 * k) as u8;
+            Color::Rgb(r, g, b)
+        }
+    }
 }
 
 #[cfg(test)]
