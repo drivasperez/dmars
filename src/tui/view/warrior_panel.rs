@@ -21,9 +21,14 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
 
-    // 4 lines per warrior + a 1-line gap. Fewer if we run out of
-    // vertical space — we truncate rather than overflow.
-    const LINES_PER_WARRIOR: u16 = 5;
+    // 5 lines per warrior + a 1-line gap = 6 rows.
+    //   row 1: swatch + name
+    //   row 2: PC + pool
+    //   row 3: current insn
+    //   row 4: queue ribbon (next few PCs)
+    //   row 5: pos / len
+    //   row 6: gap
+    const LINES_PER_WARRIOR: u16 = 6;
     let y_start = area.y;
     for (wid, w) in battle.warriors().iter().enumerate() {
         let base_y = y_start + wid as u16 * LINES_PER_WARRIOR;
@@ -53,6 +58,27 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         };
         let pos_line = format!("pos {}  len {}", w.position, w.length);
 
+        // Queue ribbon: the first few upcoming PCs as comma-
+        // separated text. If the queue is big, show a "+N"
+        // overflow. Dim style because this is secondary detail —
+        // the main PC is called out on row 2.
+        let queue = w.queue_snapshot();
+        let ribbon = if queue.len() <= 1 {
+            "(only process)".to_string()
+        } else {
+            // Skip the head PC — that's already shown as "PC N"
+            // above. Show the next 3 then indicate overflow.
+            let remaining: Vec<String> =
+                queue.iter().skip(1).take(3).map(|p| p.to_string()).collect();
+            let tail = queue.len().saturating_sub(4);
+            let head_str = remaining.join(", ");
+            if tail > 0 {
+                format!("next: {head_str}, +{tail}")
+            } else {
+                format!("next: {head_str}")
+            }
+        };
+
         let lines = vec![
             Line::from(vec![
                 Span::styled("█ ", Style::default().fg(swatch)),
@@ -65,6 +91,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
             Line::from(Span::styled(
                 truncate(&disasm_line, area.width as usize),
                 Style::default().fg(Color::White),
+            )),
+            Line::from(Span::styled(
+                truncate(&ribbon, area.width as usize),
+                Style::default().fg(Color::DarkGray),
             )),
             Line::from(Span::styled(
                 truncate(&pos_line, area.width as usize),

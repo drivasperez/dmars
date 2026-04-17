@@ -85,11 +85,11 @@ pub fn render(frame: &mut Frame, app: &App) {
         frame.render_widget(CoreGrid::new(app), cols[0]);
 
         // Right column: source panel on top, warrior list at bottom.
-        // Warrior list height: one block per warrior (5 rows each,
+        // Warrior list height: one block per warrior (6 rows each,
         // from warrior_panel's LINES_PER_WARRIOR). If the column is
         // too short to justify both, give it all to the source panel.
         let n_warriors = app.player.battle().warriors().len().min(4) as u16;
-        let warrior_rows = n_warriors * 5;
+        let warrior_rows = n_warriors * 6;
         let panel_col = cols[1];
         if panel_col.height > warrior_rows + MIN_WARRIOR_LIST_ROWS {
             let split = Layout::default()
