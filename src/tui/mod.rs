@@ -150,23 +150,70 @@ mod tests {
 
     #[test]
     fn core_grid_fills_area_at_default_terminal() {
-        // 80×24 — all core_size cells tile into the grid region
-        // (80×23 chars × 2 cells = 3680 half-block cells; core_size
-        // 8000 doesn't fit, so rendering is truncated to the top
-        // 3680 cells. Character grid should still be all `▀`).
+        // 80×24: panel takes the rightmost 32 cols, grid fills cols
+        // 0..48 of the top 23 rows. Every char in the grid region
+        // is a half-block.
         let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(200);
         app.refresh();
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
-        // Every cell in the top 23 rows should be the half-block.
         for y in 0..23 {
-            for x in 0..80 {
+            for x in 0..48 {
                 let sym = buf[(x, y)].symbol();
                 assert_eq!(sym, "▀", "non-block char at ({x},{y}): {sym:?}");
             }
         }
+    }
+
+    #[test]
+    fn narrow_terminal_omits_panel_and_grid_uses_full_width() {
+        // Below MIN_PANEL_TERMINAL (60) the panel is dropped and
+        // the grid uses the full width.
+        let mut t = Terminal::new(TestBackend::new(50, 20)).unwrap();
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(10);
+        app.refresh();
+        render_once(&mut t, &app);
+        let buf = t.backend().buffer().clone();
+        for y in 0..19 {
+            for x in 0..50 {
+                let sym = buf[(x, y)].symbol();
+                assert_eq!(sym, "▀", "expected half-block at ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn full_layout_snapshot_at_120x40() {
+        // Full UI including warrior panel + status bar. We snapshot
+        // the right 32 cols (the panel) + the bottom row (status).
+        // The core grid is implicitly tested by the ownermap test
+        // below, so no need to re-snapshot the 120×39 half-block
+        // region.
+        let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(250);
+        app.refresh();
+        render_once(&mut t, &app);
+        let buf = t.backend().buffer().clone();
+
+        // Panel region: x in 88..120, y in 0..39.
+        let mut panel = String::new();
+        for y in 0..39u16 {
+            for x in 88u16..120 {
+                panel.push_str(buf[(x, y)].symbol());
+            }
+            panel.push('\n');
+        }
+        insta::assert_snapshot!("warrior_panel_120x40", panel.trim_end());
+
+        // Status bar (new, mode-glyph + rate + status).
+        let status: String = (0..buf.area().width)
+            .map(|x| buf[(x, 39)].symbol().to_string())
+            .collect();
+        insta::assert_snapshot!("status_line_120x40_m33", status.trim_end());
     }
 
     #[test]
@@ -200,11 +247,10 @@ mod tests {
         use crate::tui::app::NO_OWNER;
         use crate::tui::view::core_grid::GridLayout;
         let core_size = app.player.battle().core().size();
-        // Status line is 1 char tall → grid rect is full height - 1.
-        // The test terminals above (24-row, 40-row) feed this
-        // directly; we recompute from the app state here.
-        let area_h = 39u16; // 40 - 1 for status line
-        let area_w = 120u16;
+        // Grid rect: 40 rows − 1 status line = 39 chars high.
+        // Width = 120 − 32 panel = 88 chars wide.
+        let area_h = 39u16;
+        let area_w = 88u16;
         let lay = GridLayout::for_area(
             ratatui::layout::Rect::new(0, 0, area_w, area_h),
             core_size,

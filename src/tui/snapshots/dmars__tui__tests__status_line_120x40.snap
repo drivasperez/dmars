@@ -2,4 +2,4 @@
 source: src/tui/mod.rs
 expression: status.trim_end()
 ---
-cycle 500/10000  alive 2/2  running  q: quit
+⏸       cycle 500/10000  alive 2/2  running  q quit

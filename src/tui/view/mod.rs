@@ -5,45 +5,91 @@
 //! what ratatui itself maintains.
 
 pub mod core_grid;
+pub mod warrior_panel;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::app::App;
+use super::player::Mode;
 use core_grid::CoreGrid;
 
-/// Compose the UI. M3.2 layout:
-///   [core grid, fills except bottom 1 row]
-///   [status line]
-/// M3.3 will split the right column off for the warrior panel.
+/// Panel width (characters). Wide enough for a long path truncated
+/// to ~30 chars plus padding. If the terminal is narrower than
+/// grid_min + panel we shrink the grid; if it's narrower than
+/// `MIN_PANEL_TERMINAL`, the panel is dropped entirely.
+const PANEL_WIDTH: u16 = 32;
+const MIN_PANEL_TERMINAL: u16 = 60;
+
+/// Compose the UI. Layout as of M3.3:
+///
+///   ┌──────────────────┬─panel─┐
+///   │                  │  W0   │
+///   │   core grid      │  W1   │
+///   │                  │       │
+///   ├──────────────────┴───────┤
+///   │  status bar              │
+///   └──────────────────────────┘
 pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
-    let chunks = Layout::default()
+    let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(area);
-    frame.render_widget(CoreGrid::new(app), chunks[0]);
-    render_status_line(frame, chunks[1], app);
+    let body = outer[0];
+    let status = outer[1];
+
+    if body.width >= MIN_PANEL_TERMINAL {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(0), Constraint::Length(PANEL_WIDTH)])
+            .split(body);
+        frame.render_widget(CoreGrid::new(app), cols[0]);
+        warrior_panel::render(frame, cols[1], app);
+    } else {
+        frame.render_widget(CoreGrid::new(app), body);
+    }
+
+    render_status_line(frame, status, app);
 }
 
 fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
     let p = &app.player;
     let alive = p.battle().alive_count();
     let n = p.battle().warriors().len();
+    let (mode_glyph, mode_style) = match p.mode() {
+        Mode::Paused => ("⏸", Style::default().fg(Color::Yellow)),
+        Mode::Playing { rate_cps, .. } => {
+            let _ = rate_cps;
+            ("▶", Style::default().fg(Color::Green))
+        }
+    };
+    let rate_str = p
+        .mode()
+        .rate()
+        .map(|r| format!("{r:>5.0}×  "))
+        .unwrap_or_else(|| "      ".to_string());
     let text = Line::from(vec![
-        Span::raw(format!("cycle {}/{}  ", p.current_tick(), p.max_ticks())),
+        Span::styled(mode_glyph, mode_style),
+        Span::raw(" "),
+        Span::raw(rate_str),
+        Span::styled(
+            format!("cycle {}/{}  ", p.current_tick(), p.max_ticks()),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             format!("alive {alive}/{n}  "),
             Style::default().fg(Color::DarkGray),
         ),
         Span::styled(
-            if p.is_finished() { "finished" } else { "running" },
+            if p.is_finished() { "finished  " } else { "running  " },
             Style::default().fg(if p.is_finished() { Color::Red } else { Color::Green }),
         ),
-        Span::raw("  q: quit"),
+        Span::styled("q quit", Style::default().fg(Color::DarkGray)),
     ]);
     frame.render_widget(Paragraph::new(text), area);
 }
+

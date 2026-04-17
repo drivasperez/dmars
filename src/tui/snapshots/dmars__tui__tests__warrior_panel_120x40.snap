@@ -1,0 +1,13 @@
+---
+source: src/tui/mod.rs
+expression: panel.trim_end()
+---
+█ imp                           
+PC 125  pool 1                  
+MOV.I  $0      $1               
+pos 0  len 1                    
+                                
+█ dwarf                         
+PC 202  pool 1                  
+JMP.B  $7998   #0               
+pos 200  len 4
