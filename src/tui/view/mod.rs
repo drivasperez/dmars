@@ -123,6 +123,22 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
     let p = &app.player;
     let alive = p.battle().alive_count();
     let n = p.battle().warriors().len();
+    // Diff-on-pause (M8.4): while paused, show how many cells
+    // changed on the most recent step. Because `last_touched` is
+    // updated every time a cell is written (and for the executed
+    // PC even without a write), the cells with `touched == now`
+    // are exactly this step's footprint.
+    let changed_last_step = if matches!(p.mode(), Mode::Paused) && !p.is_finished() {
+        let now = p.current_tick();
+        let count = p
+            .last_touched()
+            .iter()
+            .filter(|&&t| t != u64::MAX && t == now)
+            .count();
+        Some(count)
+    } else {
+        None
+    };
     let (mode_glyph, mode_style) = match p.mode() {
         Mode::Paused => ("⏸", Style::default().fg(Color::Yellow)),
         Mode::Playing { .. } => ("▶", Style::default().fg(Color::Green)),
@@ -165,7 +181,7 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
             }
         }
     };
-    let text = Line::from(vec![
+    let mut spans = vec![
         Span::styled(mode_glyph, mode_style),
         Span::raw(" "),
         Span::styled(rate_str, Style::default().fg(Color::DarkGray)),
@@ -178,8 +194,15 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(Color::DarkGray),
         ),
         Span::styled(state_text, Style::default().fg(state_color)),
-        Span::styled(trailing.0, trailing.1),
-    ]);
+    ];
+    if let Some(count) = changed_last_step {
+        spans.push(Span::styled(
+            format!("Δ{count}  "),
+            Style::default().fg(Color::Magenta),
+        ));
+    }
+    spans.push(Span::styled(trailing.0, trailing.1));
+    let text = Line::from(spans);
     frame.render_widget(Paragraph::new(text), area);
 }
 
