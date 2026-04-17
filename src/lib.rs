@@ -8,4 +8,7 @@ pub mod trace;
 #[cfg(feature = "tui")]
 pub mod tui;
 
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
 mod show;
