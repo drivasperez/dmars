@@ -10,6 +10,7 @@
 pub mod app;
 pub mod player;
 pub mod recording;
+pub mod theme;
 pub mod view;
 
 use std::io::{self, Stdout};
@@ -56,6 +57,7 @@ fn event_loop(
 ) -> io::Result<()> {
     let mut last_tick = Instant::now();
     loop {
+        app.refresh();
         terminal.draw(|f| view::render(f, &app))?;
 
         let elapsed = last_tick.elapsed();
@@ -147,30 +149,91 @@ mod tests {
     }
 
     #[test]
-    fn skeleton_snapshot() {
-        let mut t = Terminal::new(TestBackend::new(60, 4)).unwrap();
+    fn core_grid_fills_area_at_default_terminal() {
+        // 80×24 — all core_size cells tile into the grid region
+        // (80×23 chars × 2 cells = 3680 half-block cells; core_size
+        // 8000 doesn't fit, so rendering is truncated to the top
+        // 3680 cells. Character grid should still be all `▀`).
+        let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let mut app = imp_vs_dwarf_app();
-        app.player.step_forward(123);
+        app.player.step_forward(200);
+        app.refresh();
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
-        // Compact row-by-row dump for stable snapshots.
-        let rendered = buffer_rows(&buf);
-        insta::assert_snapshot!(rendered);
+        // Every cell in the top 23 rows should be the half-block.
+        for y in 0..23 {
+            for x in 0..80 {
+                let sym = buf[(x, y)].symbol();
+                assert_eq!(sym, "▀", "non-block char at ({x},{y}): {sym:?}");
+            }
+        }
     }
 
-    /// Convert a ratatui Buffer to a line-delimited string of the
-    /// visible characters. Style is intentionally ignored in M3 —
-    /// the style-map encoding arrives in M3.2 when color becomes
-    /// meaningful.
-    fn buffer_rows(buf: &ratatui::buffer::Buffer) -> String {
-        let area = buf.area();
-        let mut out = String::with_capacity((area.width as usize + 1) * area.height as usize);
-        for y in 0..area.height {
-            for x in 0..area.width {
-                out.push_str(buf[(x, y)].symbol());
+    #[test]
+    fn ownermap_snapshot_at_120x40() {
+        // Snapshot the app's *owner* map rather than raw ANSI so
+        // diffs surface as readable single-letter regressions.
+        let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(500);
+        app.refresh();
+        render_once(&mut t, &app);
+
+        let ownermap = ownermap_rows(&app);
+        insta::assert_snapshot!("ownermap_120x40", ownermap);
+
+        // Character grid is trivially "all ▀ followed by status"
+        // at this size, so we just assert the status line
+        // separately for regressions.
+        let buf = t.backend().buffer().clone();
+        let status: String = (0..buf.area().width)
+            .map(|x| buf[(x, 39)].symbol().to_string())
+            .collect::<String>();
+        insta::assert_snapshot!("status_line_120x40", status.trim_end());
+    }
+
+    /// Build a compact readable "owner grid": one character per
+    /// terminal cell, `0`/`1`/… for owner wid, `.` for unowned.
+    /// Uses the same half-block layout the renderer does so the
+    /// snapshot dimensions match what the user would see.
+    fn ownermap_rows(app: &App) -> String {
+        use crate::tui::app::NO_OWNER;
+        use crate::tui::view::core_grid::GridLayout;
+        let core_size = app.player.battle().core().size();
+        // Status line is 1 char tall → grid rect is full height - 1.
+        // The test terminals above (24-row, 40-row) feed this
+        // directly; we recompute from the app state here.
+        let area_h = 39u16; // 40 - 1 for status line
+        let area_w = 120u16;
+        let lay = GridLayout::for_area(
+            ratatui::layout::Rect::new(0, 0, area_w, area_h),
+            core_size,
+        );
+        let mut out = String::with_capacity((lay.cols as usize + 1) * lay.char_rows as usize * 2);
+        for cy in 0..lay.char_rows {
+            for cx in 0..lay.cols {
+                let top_addr = (cy as usize * 2) * lay.cols as usize + cx as usize;
+                out.push(owner_char(app.owners(), top_addr));
+            }
+            out.push('\n');
+            for cx in 0..lay.cols {
+                let bot_addr = (cy as usize * 2 + 1) * lay.cols as usize + cx as usize;
+                out.push(owner_char(app.owners(), bot_addr));
             }
             out.push('\n');
         }
         out
+    }
+
+    fn owner_char(owners: &[u8], addr: usize) -> char {
+        use crate::tui::app::NO_OWNER;
+        if addr >= owners.len() {
+            return ' ';
+        }
+        match owners[addr] {
+            NO_OWNER => '.',
+            n if n < 10 => (b'0' + n) as char,
+            _ => '?',
+        }
     }
 }

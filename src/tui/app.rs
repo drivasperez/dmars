@@ -4,7 +4,12 @@
 //! keystrokes to `Player` methods via actions defined in `super::input`
 //! (added in M4.1).
 
+use crate::sim::Cell;
+
 use super::player::Player;
+
+/// Special owner value meaning "no warrior has claimed this cell".
+pub const NO_OWNER: u8 = u8::MAX;
 
 /// Minimal app state for M3. Later milestones will add a focused
 /// warrior index, a cursor cell, an overlay selection, and so on.
@@ -13,17 +18,87 @@ pub struct App {
     pub player: Player,
     /// Set by the input loop to signal the run loop to exit cleanly.
     pub should_quit: bool,
+    /// Per-cell owner (warrior id). `NO_OWNER` for cells nobody has
+    /// loaded. Initialised from each warrior's load position +
+    /// length; updated on `refresh` to track new writes since the
+    /// last frame.
+    owners: Vec<u8>,
+    /// Cycle tick at which each cell was most recently observed to
+    /// change. Combined with `player.current_tick()` this feeds the
+    /// recency ramp in `theme::Age`.
+    last_touched: Vec<u64>,
+    /// Core snapshot from the previous frame — diffed against the
+    /// current core in `refresh` to find newly-written cells.
+    last_frame_core: Vec<Cell>,
+    /// Tracks the player's `current_tick` at the end of the previous
+    /// `refresh`. If it decreases (user seeked back) we reset the
+    /// recency state so stale "freshness" doesn't linger.
+    last_refresh_tick: u64,
 }
 
 impl App {
     pub fn new(player: Player) -> Self {
+        let core_size = player.battle().core().size();
+        let mut owners = vec![NO_OWNER; core_size];
+        for (wid, w) in player.battle().warriors().iter().enumerate() {
+            let wid8 = wid as u8;
+            for i in 0..w.length {
+                let addr = (w.position + i) as usize % core_size;
+                owners[addr] = wid8;
+            }
+        }
+        let last_frame_core = player.battle().core().cells().to_vec();
         Self {
             player,
             should_quit: false,
+            owners,
+            last_touched: vec![0; core_size],
+            last_frame_core,
+            last_refresh_tick: 0,
         }
     }
 
     pub fn quit(&mut self) {
         self.should_quit = true;
+    }
+
+    pub fn owners(&self) -> &[u8] {
+        &self.owners
+    }
+
+    pub fn last_touched(&self) -> &[u64] {
+        &self.last_touched
+    }
+
+    /// Called once per frame by the event loop (and explicitly by
+    /// tests). Diffs the core, updates per-cell recency/owner, and
+    /// resets state if the user has seeked backwards since the last
+    /// call.
+    pub fn refresh(&mut self) {
+        let now = self.player.current_tick();
+        let core = self.player.battle().core();
+        let cells = core.cells();
+
+        // Seek-back detection. Resetting wipes the recency ramp
+        // rather than showing stale "future" activity on cells that
+        // won't actually be touched again until we play forward.
+        if now < self.last_refresh_tick {
+            self.last_touched.fill(0);
+            self.last_frame_core.copy_from_slice(cells);
+            self.last_refresh_tick = now;
+            return;
+        }
+
+        // For cells that changed since the last frame, stamp the
+        // current tick. Owners stay at their load-time assignment
+        // in M3.2 — showing dynamic ownership under high-rate play
+        // needs a step-level write log from the Player; deferred.
+        for (i, (cur, last)) in cells.iter().zip(self.last_frame_core.iter()).enumerate() {
+            if cur != last {
+                self.last_touched[i] = now;
+            }
+        }
+        self.last_frame_core.copy_from_slice(cells);
+        self.last_refresh_tick = now;
     }
 }
