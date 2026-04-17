@@ -115,11 +115,31 @@ impl Battle {
     ) -> Result<usize, LoadError> {
         let id = self.warriors.len();
         let loaded = self.core.load(listing, position, max_length)?;
-        self.warriors
-            .push(Warrior::new(id, name, loaded, self.max_processes));
-        if self.pspaces.warrior_count() <= id {
-            self.pspaces.add_warrior(listing.pin);
-        }
+        // Resolve the pspace slot so we can cache it on the Warrior.
+        // When we're resuming a store from a prior round the slot is
+        // already recorded; otherwise allocate a new one via PIN
+        // matching.
+        // First time we see this warrior id: let the store allocate a
+        // slot (honouring PIN) and seed `last_result` to pmars's
+        // core_size-1 sentinel. On subsequent rounds (same Battle
+        // rebuilt with a resumed store) the slot and the most recent
+        // `last_result` are already there — we copy both onto the new
+        // warrior so the hot path reads from the warrior directly.
+        let slot = if self.pspaces.warrior_count() <= id {
+            let (_wid, slot) = self.pspaces.add_warrior(listing.pin);
+            slot
+        } else {
+            self.pspaces.warrior_slot(id)
+        };
+        let last_result = self.pspaces.last_result(id);
+        self.warriors.push(Warrior::new(
+            id,
+            name,
+            loaded,
+            self.max_processes,
+            slot,
+            last_result,
+        ));
         Ok(id)
     }
 
@@ -130,9 +150,11 @@ impl Battle {
             return None;
         }
         let pc = self.warriors[wid].pop().unwrap();
-        let mut view = self.pspaces.view_mut(wid);
-        let outcome = step(&mut self.core, &mut self.warriors[wid], &mut view, pc, self.limit);
-        Some((pc, outcome, self.warriors[wid].processes()))
+        let limit = self.limit;
+        let warrior = &mut self.warriors[wid];
+        let cells = self.pspaces.cells_mut(warrior.pspace_slot);
+        let outcome = step(&mut self.core, warrior, cells, pc, limit);
+        Some((pc, outcome, warrior.processes()))
     }
 
     /// Number of warriors still alive.
@@ -186,8 +208,10 @@ impl Battle {
                     continue;
                 }
                 let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
-                let mut view = self.pspaces.view_mut(wid);
-                step(&mut self.core, &mut self.warriors[wid], &mut view, pc, self.limit);
+                let limit = self.limit;
+                let warrior = &mut self.warriors[wid];
+                let cells = self.pspaces.cells_mut(warrior.pspace_slot);
+                step(&mut self.core, warrior, cells, pc, limit);
 
                 if !self.warriors[wid].is_alive() {
                     alive_count -= 1;
@@ -243,10 +267,14 @@ impl Battle {
 
     /// Round-end bookkeeping: mirror pmars's `nextround:` block —
     /// alive warriors record `lastResult = warriorsLeft`, dead ones get 0.
+    /// The updated value is persisted into `self.pspaces` so the
+    /// caller reclaims it via `into_pspaces` and threads it into the
+    /// next round's `Battle::load`.
     fn finish(&mut self, outcome: Outcome, cycles: u64, survivors: Vec<usize>) -> RoundResult {
         let warriors_left = survivors.len() as u32;
-        for (i, w) in self.warriors.iter().enumerate() {
+        for (i, w) in self.warriors.iter_mut().enumerate() {
             let v = if w.is_alive() { warriors_left } else { 0 };
+            w.last_result = v;
             self.pspaces.set_last_result(i, v);
         }
         RoundResult { outcome, cycles, survivors }

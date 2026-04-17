@@ -178,6 +178,11 @@ fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
 
 /// Execute one cycle for the given warrior, consuming `pc`.
 ///
+/// `pspace_cells` is the warrior's (possibly PIN-shared) cell slice
+/// from `PSpaceStore::cells_mut`; the warrior's own `last_result`
+/// lives on `warrior` itself. We reborrow both into a `PSpaceView`
+/// only for LDP/STP so the common opcode paths skip the wrapper.
+///
 /// `limit` is the R/W-limit window (pmars `-R`/`-W`). Default = core
 /// size, which makes `fold()` a no-op and preserves the unrestricted
 /// addressing model. Smaller values restrict operand addresses to a
@@ -185,7 +190,7 @@ fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
 pub fn step(
     core: &mut Core,
     warrior: &mut Warrior,
-    pspace: &mut PSpaceView<'_>,
+    pspace_cells: &mut [u32],
     pc: u32,
     limit: u32,
 ) -> StepOutcome {
@@ -309,12 +314,20 @@ pub fn step(
         }
 
         Op::Ldp => {
-            exec_ldp(core, pspace, modifier, ir, &a_op, &b_op);
+            // Build the view just for LDP so the borrow of
+            // `warrior.last_result` doesn't block warrior.push() below.
+            {
+                let mut view = PSpaceView::new(pspace_cells, &mut warrior.last_result);
+                exec_ldp(core, &mut view, modifier, ir, &a_op, &b_op);
+            }
             warrior.push(next_pc);
             StepOutcome::Continue
         }
         Op::Stp => {
-            exec_stp(pspace, modifier, ir, &a_op, &b_op);
+            {
+                let mut view = PSpaceView::new(pspace_cells, &mut warrior.last_result);
+                exec_stp(&mut view, modifier, ir, &a_op, &b_op);
+            }
             warrior.push(next_pc);
             StepOutcome::Continue
         }
@@ -474,9 +487,9 @@ mod tests {
         let listing = assemble(source).unwrap();
         let mut core = Core::new(core_size);
         let loaded = core.load(&listing, 0, 100).unwrap();
-        let warrior = Warrior::new(0, None, loaded, 64);
         let mut store = PSpaceStore::new((core_size / 16).max(1), core_size as u32);
-        store.add_warrior(None);
+        let (_, slot) = store.add_warrior(None);
+        let warrior = Warrior::new(0, None, loaded, 64, slot, store.initial_last_result());
         (core, warrior, store)
     }
 
@@ -488,9 +501,9 @@ mod tests {
     ) -> u64 {
         for cycle in 0..max_cycles {
             let pc = warrior.pop().unwrap();
-            let mut view = pspace.view_mut(0);
+            let cells = pspace.cells_mut(warrior.pspace_slot);
             let cs = core.size() as u32;
-            if step(core, warrior, &mut view, pc, cs) == StepOutcome::Died && !warrior.is_alive() {
+            if step(core, warrior, cells, pc, cs) == StepOutcome::Died && !warrior.is_alive() {
                 return cycle + 1;
             }
         }
@@ -503,7 +516,8 @@ mod tests {
         let pc = warrior.pop().unwrap();
         assert_eq!({
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         }, StepOutcome::Died);
         assert!(!warrior.is_alive());
     }
@@ -515,7 +529,8 @@ mod tests {
             let pc = warrior.pop().unwrap();
             let outcome = {
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         };
             assert_eq!(outcome, StepOutcome::Continue, "cycle {cycle}");
             // After the move, the next cell should also be a MOV.
@@ -533,7 +548,8 @@ mod tests {
             assert_eq!(pc, 0);
             assert_eq!({
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         }, StepOutcome::Continue);
         }
     }
@@ -546,7 +562,8 @@ mod tests {
         let pc = warrior.pop().unwrap();
         {
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         };
         assert_eq!(warrior.processes(), 2);
         // Continuation pops first.
@@ -584,7 +601,8 @@ mod tests {
         let pc = warrior.pop().unwrap();
         {
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         };
         let target = core.get(1);
         assert_eq!(target.b, 15); // 10 + 5
@@ -603,7 +621,8 @@ mod tests {
         let pc = warrior.pop().unwrap();
         {
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         };
         // 5 == core[pc+1].b == 0? No. So next pc = 1.
         assert_eq!(warrior.pop().unwrap(), 1);
@@ -618,7 +637,8 @@ mod tests {
         let pc = warrior.pop().unwrap();
         {
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         };
         // 5 == core[pc+2].b == 5? Yes, skip → next pc = 2.
         assert_eq!(warrior.pop().unwrap(), 2);
@@ -685,7 +705,8 @@ mod tests {
         let pc = warrior.pop().unwrap();
         {
             let cs = core.size() as u32;
-            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+            let cells = pspace.cells_mut(warrior.pspace_slot);
+            step(&mut core, &mut warrior, cells, pc, cs)
         };
         // base cell at pc+2 had b=5, predec to 4, then MOV writes the
         // instruction to pc+2+4 = pc+6.
