@@ -7,4 +7,5 @@
 
 #![forbid(unsafe_code)]
 
+pub mod player;
 pub mod recording;
