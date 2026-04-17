@@ -107,10 +107,18 @@ pub fn assemble(source: &str, core_size: u32, max_length: u32) -> Result<Assembl
         cfg.max_length = max_length as i64;
     }
     let listing = assemble_with(source, cfg).map_err(asm_err_to_js)?;
-    Ok(build_assembled(&listing, cfg.core_size))
+    Ok(build_assembled_with_source(&listing, cfg.core_size, source))
 }
 
 fn build_assembled(listing: &ListingOutput, core_size: i64) -> AssembledWarrior {
+    build_assembled_with_source(listing, core_size, "")
+}
+
+fn build_assembled_with_source(
+    listing: &ListingOutput,
+    core_size: i64,
+    source: &str,
+) -> AssembledWarrior {
     let mut packed = Vec::with_capacity(listing.instructions.len() * 4);
     let mut disasm = Vec::with_capacity(listing.instructions.len());
     for inst in &listing.instructions {
@@ -125,9 +133,14 @@ fn build_assembled(listing: &ListingOutput, core_size: i64) -> AssembledWarrior 
         Some(OrgTarget::Numeric(n)) => n.rem_euclid(listing.instructions.len() as i64) as u32,
         _ => 0,
     };
+    // The encoder doesn't populate `;name` / `;author`, so re-scan the
+    // source text. Cheap (one linear pass over what's usually <2 KiB)
+    // and means we don't have to plumb a metadata pass through the
+    // assembler just for the WASM consumer.
+    let (name, author) = scan_metadata(source);
     AssembledWarrior {
-        name: listing.name.clone(),
-        author: listing.author.clone(),
+        name: listing.name.clone().or(name),
+        author: listing.author.clone().or(author),
         start_offset,
         pin: listing.pin.map(|p| p as i32),
         length: listing.instructions.len() as u32,
@@ -135,6 +148,35 @@ fn build_assembled(listing: &ListingOutput, core_size: i64) -> AssembledWarrior 
         disasm,
         warnings: listing.warnings.clone(),
     }
+}
+
+fn scan_metadata(source: &str) -> (Option<String>, Option<String>) {
+    let mut name = None;
+    let mut author = None;
+    for line in source.lines() {
+        let l = line.trim_start();
+        if !l.starts_with(';') {
+            // Metadata comments are conventionally at the top — bail
+            // as soon as we see real code so a `;name` comment buried
+            // mid-warrior doesn't override an explicit one above.
+            if !l.is_empty() && !l.starts_with(';') {
+                break;
+            }
+            continue;
+        }
+        let rest = l.trim_start_matches(';').trim_start();
+        let (head, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let value = tail.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if name.is_none() && head.eq_ignore_ascii_case("name") {
+            name = Some(value.to_string());
+        } else if author.is_none() && head.eq_ignore_ascii_case("author") {
+            author = Some(value.to_string());
+        }
+    }
+    (name, author)
 }
 
 /// Pack a `Cell` into four `u32`s:
