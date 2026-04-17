@@ -218,13 +218,27 @@ mod tests {
     }
 
     #[test]
-    fn hjkl_moves_cursor() {
+    fn first_hjkl_only_reveals_cursor() {
+        // The cursor is hidden at startup; the first movement key
+        // just surfaces it (at addr 0) without applying a delta.
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
-        // Force a known cols_hint so j/k moves are predictable.
         app.set_grid_cols_hint(40);
+        assert!(!app.cursor_visible());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert!(app.cursor_visible());
         assert_eq!(app.cursor_addr(), 0);
+    }
 
+    #[test]
+    fn hjkl_moves_cursor_once_visible() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        app.set_grid_cols_hint(40);
+        // Surface the cursor with a priming keystroke.
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.cursor_addr(), 0);
+        // Subsequent keys now move it.
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
         assert_eq!(app.cursor_addr(), 1);
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
@@ -240,9 +254,23 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         app.set_grid_cols_hint(40);
-        // Move left from addr 0 → wraps to core_size - 1 = 7999.
+        // Surface cursor first.
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        // Now moving left from addr 0 → wraps to core_size - 1 = 7999.
         handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
         assert_eq!(app.cursor_addr(), 7999);
+    }
+
+    #[test]
+    fn enter_reveals_cursor_and_opens_inspector() {
+        // Enter must work from a cold start: reveal the cursor at
+        // addr 0 and open the inspector.
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        assert!(!app.cursor_visible());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.cursor_visible());
+        assert!(app.inspect_open());
     }
 
     #[test]

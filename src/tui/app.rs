@@ -75,6 +75,11 @@ pub struct App {
     /// Core address under the interactive cursor. hjkl / arrows
     /// move it; `Enter` opens the inspector at this cell.
     cursor_addr: u32,
+    /// Whether the cursor is visible. Stays `false` from launch
+    /// until the user presses a movement key or opens the
+    /// inspector — keeps the grid uncluttered for users who just
+    /// want to watch the sim play.
+    cursor_visible: bool,
     /// Whether the inspector popover is currently open. Toggled
     /// by `Enter` (open) and `Esc` (close).
     inspect_open: bool,
@@ -97,6 +102,7 @@ impl App {
             focus_wid: 0,
             last_source_line: vec![None; n_warriors],
             cursor_addr: 0,
+            cursor_visible: false,
             inspect_open: false,
             grid_cols_hint: Cell::new(0),
         }
@@ -104,6 +110,10 @@ impl App {
 
     pub fn cursor_addr(&self) -> u32 {
         self.cursor_addr
+    }
+
+    pub fn cursor_visible(&self) -> bool {
+        self.cursor_visible
     }
 
     pub fn inspect_open(&self) -> bool {
@@ -210,6 +220,9 @@ impl App {
             }
             Action::Restart => {
                 self.player.restart();
+                self.cursor_visible = false;
+                self.cursor_addr = 0;
+                self.inspect_open = false;
             }
             Action::JumpPercent(pct) => {
                 self.player.pause();
@@ -248,11 +261,25 @@ impl App {
             Action::MoveCursor { dx, dy } => {
                 let core_size = self.player.battle().core().size() as i64;
                 let cols = self.grid_cols_hint.get().max(1) as i64;
-                let delta = dx as i64 + dy as i64 * cols;
-                let next = (self.cursor_addr as i64 + delta).rem_euclid(core_size);
-                self.cursor_addr = next as u32;
+                // If the cursor was hidden, the first keystroke
+                // just surfaces it at its current address (0 by
+                // default) without a delta — otherwise pressing
+                // `l` from a fresh session jumps to cell 1
+                // unexpectedly.
+                if !self.cursor_visible {
+                    self.cursor_visible = true;
+                } else {
+                    let delta = dx as i64 + dy as i64 * cols;
+                    let next = (self.cursor_addr as i64 + delta).rem_euclid(core_size);
+                    self.cursor_addr = next as u32;
+                }
             }
             Action::OpenInspector => {
+                // Opening the inspector implicitly reveals the
+                // cursor — the popover shows details for the
+                // cell under it, so hiding the cursor while the
+                // popover is open would be confusing.
+                self.cursor_visible = true;
                 self.inspect_open = true;
             }
             Action::Escape => {

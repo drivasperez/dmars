@@ -105,7 +105,11 @@ impl Widget for CoreGrid<'_> {
         // j/k into a correct PC delta.
         self.app.set_grid_cols_hint(layout.cols);
 
-        let cursor_addr = self.app.cursor_addr() as usize;
+        let cursor_addr = if self.app.cursor_visible() {
+            Some(self.app.cursor_addr() as usize)
+        } else {
+            None
+        };
         let start_y = area.y + layout.y_offset;
         // Bright magenta stays clearly distinct from the Okabe–Ito
         // warrior palette (orange / blue / green / yellow / …) and
@@ -128,9 +132,9 @@ impl Widget for CoreGrid<'_> {
                 // jump from the top half to the bottom half of
                 // the same character, which is what the user
                 // expects at 2 cells per char.
-                if cursor_addr == top_addr {
+                if cursor_addr == Some(top_addr) {
                     fg = CURSOR_COLOR;
-                } else if cursor_addr == bot_addr {
+                } else if cursor_addr == Some(bot_addr) {
                     bg = CURSOR_COLOR;
                 }
 
