@@ -231,6 +231,23 @@ struct RunArgs {
     #[arg(long, default_value_t = 32, value_name = "N")]
     trace_cells: usize,
 
+    /// For `--output trace|events`: only emit step events for these
+    /// warrior IDs (0-indexed, repeatable).
+    #[arg(long = "trace-warrior", value_name = "W")]
+    trace_warriors: Vec<usize>,
+
+    /// For `--output trace|events`: halt tracing the instant a
+    /// warrior executes at this PC. Format: `ADDR` (any warrior) or
+    /// `ADDR:W` (only warrior W). Repeatable.
+    #[arg(long = "break-on-pc", value_name = "ADDR[:W]")]
+    break_on_pc: Vec<String>,
+
+    /// For `--output trace|events`: cap on emitted step events. Trace
+    /// exits early once this many steps have been rendered (the
+    /// round's simulation still ran everything up to that point).
+    #[arg(long = "trace-max-cycles", value_name = "N")]
+    trace_max_cycles: Option<u64>,
+
     /// Suppress per-round lines.
     #[arg(short = 'q', long)]
     quiet: bool,
@@ -247,8 +264,13 @@ enum OutputFormat {
     Tally,
     /// Structured per-round JSON (one record per round).
     Json,
-    /// Per-cycle disassembly with PC and queue state.
+    /// Human-readable per-cycle disassembly, writes, queue state,
+    /// and an end-of-round summary.
     Trace,
+    /// NDJSON event stream — one structured event per line (load,
+    /// step, death, breakpoint, round_end, summary). Machine-friendly
+    /// counterpart to `trace`.
+    Events,
 }
 
 impl RunArgs {
@@ -358,8 +380,8 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
                 })?;
         }
 
-        if matches!(args.output, OutputFormat::Trace) {
-            return run_trace(battle, &sources, args.trace_cells, args.max_cycles as u64);
+        if matches!(args.output, OutputFormat::Trace | OutputFormat::Events) {
+            return drive_trace(battle, &sources, args);
         }
 
         let starter = (round as usize) % sources.len();
@@ -385,7 +407,7 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     }
 
     match args.output {
-        OutputFormat::Trace => unreachable!("trace handled above"),
+        OutputFormat::Trace | OutputFormat::Events => unreachable!("trace handled above"),
         OutputFormat::Tally => print_tally(&wins, ties),
         OutputFormat::Json => print_json(&wins, ties, args.rounds, last_round_cycles),
     }
@@ -472,60 +494,77 @@ fn resolve_positions(
     Ok(per_round)
 }
 
-/// Trace mode: dump the loaded core, then step the battle one cycle at a
-/// time, printing PC + disasm for whichever warrior just executed.
-fn run_trace(
-    mut battle: Battle,
+/// Bridge between the CLI args and [`dmars::trace::run_trace`].
+/// Parses `--break-on-pc` strings, wires up `--trace-warrior` /
+/// `--trace-max-cycles`, and hands a `TraceConfig` to the library.
+fn drive_trace(
+    battle: Battle,
     sources: &[(PathBuf, ListingOutput)],
-    cells: usize,
-    max_cycles: u64,
+    args: &RunArgs,
 ) -> Result<(), RunError> {
-    use dmars::sim::disassemble;
-    let mut out = io::stdout().lock();
-    for (i, (path, _)) in sources.iter().enumerate() {
-        let w = &battle.warriors()[i];
-        writeln!(
-            out,
-            "warrior {i}: {} loaded at {} (length {})",
-            path.display(),
-            w.position,
-            w.length
-        )
-        .map_err(RunError::Write)?;
+    use dmars::trace::{TraceConfig, TraceFormat};
+
+    let format = match args.output {
+        OutputFormat::Trace => TraceFormat::Pretty,
+        OutputFormat::Events => TraceFormat::Events,
+        _ => unreachable!("drive_trace is only called for Trace/Events"),
+    };
+
+    let n_warriors = sources.len();
+    let mut break_on_pc = Vec::with_capacity(args.break_on_pc.len());
+    for spec in &args.break_on_pc {
+        let bp = parse_pc_breakpoint(spec, n_warriors)?;
+        break_on_pc.push(bp);
     }
-    let n = cells.min(battle.core().size());
-    writeln!(out, "core[0..{n}]:").map_err(RunError::Write)?;
-    for addr in 0..n {
-        let cell = battle.core().get(addr as u32);
-        writeln!(out, "  {addr:6}  {}", disassemble(cell)).map_err(RunError::Write)?;
-    }
-    writeln!(out, "execution:").map_err(RunError::Write)?;
-    // Reach into Battle via its public API. We need fine-grained per-step
-    // control; the convenience `Battle::run` doesn't expose intermediate
-    // state, so we duplicate its scheduling logic here for trace.
-    // (If trace output ever moves elsewhere, factor a generator out of
-    // Battle::run.)
-    let n_warriors = battle.warriors().len();
-    let single = n_warriors == 1;
-    'outer: for cycle in 0..max_cycles {
-        for wid in 0..n_warriors {
-            let Some((pc, _outcome, processes)) = battle.step_one(wid) else {
-                continue;
-            };
-            writeln!(
-                out,
-                "  cycle {cycle:>5} W{wid} pc={pc:>5} {}    [procs={processes}]",
-                disassemble(battle.core().get(pc))
-            )
-            .map_err(RunError::Write)?;
-        }
-        let alive = battle.alive_count();
-        if (single && alive == 0) || (!single && alive <= 1) {
-            writeln!(out, "  round ended at cycle {cycle}").map_err(RunError::Write)?;
-            break 'outer;
+
+    // Validate --trace-warrior ids against loaded warriors.
+    for &wid in &args.trace_warriors {
+        if wid >= n_warriors {
+            return Err(RunError::Config(format!(
+                "--trace-warrior {wid} out of range (loaded {n_warriors} warriors)"
+            )));
         }
     }
-    Ok(())
+
+    let cfg = TraceConfig {
+        focus_warriors: if args.trace_warriors.is_empty() {
+            None
+        } else {
+            Some(args.trace_warriors.clone())
+        },
+        break_on_pc,
+        max_trace_cycles: args.trace_max_cycles,
+        core_cells_dump: args.trace_cells,
+        format,
+    };
+
+    let out = io::stdout().lock();
+    dmars::trace::run_trace(battle, sources, &cfg, args.max_cycles as u64, out)
+        .map_err(RunError::Write)
+}
+
+/// Parse a `--break-on-pc` spec of the form `ADDR` or `ADDR:W`.
+/// Returns a `PcBreakpoint` with `warrior = None` (any) or
+/// `Some(w)`.
+fn parse_pc_breakpoint(
+    spec: &str,
+    n_warriors: usize,
+) -> Result<dmars::trace::PcBreakpoint, RunError> {
+    let err = |msg: String| RunError::Config(format!("--break-on-pc {spec:?}: {msg}"));
+    let (addr_str, warrior) = match spec.split_once(':') {
+        Some((addr, w)) => {
+            let wid: usize = w.parse().map_err(|_| err(format!("warrior id {w:?} is not a number")))?;
+            if wid >= n_warriors {
+                return Err(err(format!("warrior {wid} out of range (loaded {n_warriors})")));
+            }
+            (addr, Some(wid))
+        }
+        None => (spec, None),
+    };
+    let addr: u32 = addr_str
+        .parse()
+        .map_err(|_| err(format!("address {addr_str:?} is not a u32")))?;
+    Ok(dmars::trace::PcBreakpoint { warrior, pc: addr })
 }
 
 fn print_tally(wins: &[u32], ties: u32) {

@@ -3,5 +3,6 @@
 
 pub mod asm;
 pub mod sim;
+pub mod trace;
 
 mod show;
