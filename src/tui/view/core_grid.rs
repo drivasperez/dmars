@@ -164,6 +164,11 @@ fn color_for(
         Age::Exec
     } else if touched == NEVER_TOUCHED {
         Age::Dead
+    } else if now == touched {
+        // Just-executed (M7.6 exec flash): lights up brightest
+        // for exactly one tick. Next tick it decays via the
+        // normal Fresh/Recent ramp.
+        Age::Exec
     } else {
         Age::from_cycles_ago(now.saturating_sub(touched))
     };

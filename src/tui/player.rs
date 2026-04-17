@@ -490,7 +490,14 @@ impl Player {
                 let pool_before = self.battle.warriors()[wid].processes();
 
                 self.battle.core_mut().clear_write_log();
-                let _ = self.battle.step_one(wid);
+                // `step_one` returns the PC that was executed; we
+                // use it to flash the just-ran instruction even
+                // when the op doesn't write (JMP, SPL without a
+                // free slot, NOP, …).
+                let executed_pc = self
+                    .battle
+                    .step_one(wid)
+                    .map(|(pc, _, _)| pc);
                 self.current_tick += 1;
                 self.last_step_wid = Some(wid as u8);
 
@@ -501,6 +508,15 @@ impl Player {
                     let i = addr as usize;
                     if i < self.owners.len() {
                         self.owners[i] = wid8;
+                        self.last_touched[i] = now;
+                    }
+                }
+                if let Some(pc) = executed_pc {
+                    let i = pc as usize;
+                    if i < self.last_touched.len() {
+                        // Stamp even if no write occurred so the
+                        // renderer's Age::Exec branch (now-touched
+                        // == 0) lights this cell for one tick.
                         self.last_touched[i] = now;
                     }
                 }
