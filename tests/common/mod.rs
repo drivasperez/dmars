@@ -79,20 +79,64 @@ pub fn run_pmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally
 }
 
 fn parse_pmars_tally(stdout: &str, n_warriors: usize) -> Option<Tally> {
-    for line in stdout.lines() {
-        if let Some(rest) = line.strip_prefix("Results:") {
-            let parts: Vec<u32> = rest
-                .split_whitespace()
-                .filter_map(|p| p.parse().ok())
-                .collect();
-            if parts.len() == n_warriors + 1 {
-                let ties = parts[n_warriors];
-                let wins = parts[..n_warriors].to_vec();
-                return Some(Tally { wins, ties });
+    // 2-warrior output: single `Results: W1 W2 ties` line (str_eng.c's
+    // `resultsWLT` = "Results: %d %d %d\n").
+    if n_warriors == 2 {
+        for line in stdout.lines() {
+            if let Some(rest) = line.strip_prefix("Results:") {
+                let parts: Vec<u32> = rest
+                    .split_whitespace()
+                    .filter_map(|p| p.parse().ok())
+                    .collect();
+                if parts.len() == 3 {
+                    return Some(Tally {
+                        wins: parts[..2].to_vec(),
+                        ties: parts[2],
+                    });
+                }
             }
         }
+        return None;
     }
-    None
+
+    // 3+ warrior output (cdb.c:2510): one indented `  Results: s0 s1
+    // ... s(n-1) deaths` line per warrior. `s0` = rounds survived
+    // alone (a win); `s1..s(n-1)` = rounds survived as one of 2, 3,
+    // ... co-survivors (i.e. ties).
+    let mut wins = vec![0u32; n_warriors];
+    let mut ties_by_group_size = vec![0u32; n_warriors]; // index j = (j+1)-way tie rows
+    let mut rows_seen = 0usize;
+    for line in stdout.lines() {
+        let stripped = line.trim_start();
+        let Some(rest) = stripped.strip_prefix("Results:") else {
+            continue;
+        };
+        let parts: Vec<u32> = rest
+            .split_whitespace()
+            .filter_map(|p| p.parse().ok())
+            .collect();
+        // Each row has n_warriors score entries + 1 deaths entry.
+        if parts.len() != n_warriors + 1 {
+            continue;
+        }
+        if rows_seen < n_warriors {
+            wins[rows_seen] = parts[0];
+            for j in 1..n_warriors {
+                ties_by_group_size[j] = ties_by_group_size[j].saturating_add(parts[j]);
+            }
+        }
+        rows_seen += 1;
+    }
+    if rows_seen < n_warriors {
+        return None;
+    }
+    // Each k-way tied round is counted k times across warriors, so divide.
+    let mut ties = 0u32;
+    for (j, count) in ties_by_group_size.iter().enumerate().skip(1) {
+        let group_size = (j + 1) as u32;
+        ties += count / group_size;
+    }
+    Some(Tally { wins, ties })
 }
 
 /// Run dmars's in-process simulator with the same configuration and
@@ -101,7 +145,7 @@ fn parse_pmars_tally(stdout: &str, n_warriors: usize) -> Option<Tally> {
 /// rng, so warrior 1's position changes each round.
 pub fn run_dmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally {
     use dmars::asm::assemble;
-    use dmars::sim::{Battle, Outcome, PSpace, rng};
+    use dmars::sim::{Battle, Outcome, PSpaceStore, rng};
 
     let core_size = 8000u32;
     let max_cycles = 80000u64;
@@ -118,29 +162,37 @@ pub fn run_dmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally
         })
         .collect();
 
-    // pmars's per-round positions (2-warrior). For 3+ warriors fall back
-    // to fixed multiples; tests today only use 2.
+    // pmars's per-round positions. 2-warrior: drive the 2-warrior LCG.
+    // 3+ warriors: drive posit()/npos() with seed = F - separation.
     let per_round_positions: Vec<Vec<u32>> = if warriors.len() == 2 {
         rng::positions_for_2warrior_battle(position as i32, rounds, core_size, separation)
             .into_iter()
             .map(|p| vec![0, p])
             .collect()
     } else {
-        let fixed: Vec<u32> = (0..warriors.len() as u32)
-            .map(|i| if i == 0 { 0 } else { position * i })
-            .collect();
-        (0..rounds).map(|_| fixed.clone()).collect()
+        let mut seed = (position as i32).wrapping_sub(separation as i32);
+        let mut v = Vec::with_capacity(rounds as usize);
+        for _ in 0..rounds {
+            let (pos, new_seed) = rng::positions_for_nwarrior_battle(
+                seed,
+                warriors.len(),
+                core_size,
+                separation,
+            );
+            v.push(pos);
+            seed = new_seed;
+        }
+        v
     };
 
     let mut wins = vec![0u32; warriors.len()];
     let mut ties = 0u32;
-    let mut pspaces: Vec<PSpace> = Vec::new();
+    let mut pspaces = PSpaceStore::new(pspace_size, core_size);
     for (round_idx, round_positions) in per_round_positions.iter().enumerate() {
         let mut battle = Battle::with_pspaces(
             core_size as usize,
             max_cycles,
             max_processes,
-            pspace_size,
             std::mem::take(&mut pspaces),
         );
         for (listing, pos) in listings.iter().zip(round_positions.iter()) {

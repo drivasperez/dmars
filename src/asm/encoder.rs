@@ -146,9 +146,14 @@ fn emit_listing(
                 }
                 break;
             }
-            ExpandedContent::Pin { expr: _ } => {
-                // Not yet represented in ListingOutput — intentional no-op so
-                // warriors with PIN directives can still round-trip.
+            ExpandedContent::Pin { expr } => {
+                // pmars stores PIN as `pSpaceIDNumber` without modular
+                // wrap (asm.c:1488 comment "not an address, no wrap"),
+                // so evaluate raw rather than via eval_absolute.
+                let value = evaluator::evaluate(expr, symbols).map_err(|e| {
+                    EncodeError::Expression { expr: expr.clone(), source: e }
+                })?;
+                listing.pin = Some(value);
             }
             ExpandedContent::LabelMarker => {
                 // Pure label binding (set by FOR header expansion).
@@ -508,5 +513,19 @@ mod tests {
         let out = assemble("mov 1+2*3, (4-2)*5\n").unwrap();
         assert_eq!(out.instructions[0].a_value, 7);
         assert_eq!(out.instructions[0].b_value, 10);
+    }
+
+    #[test]
+    fn pin_directive_populates_listing_pin() {
+        let out = assemble("pin 42\nmov 0, 1\n").unwrap();
+        assert_eq!(out.pin, Some(42));
+    }
+
+    #[test]
+    fn pin_expression_is_not_wrapped_mod_coresize() {
+        // pmars asm.c:1488 — `pSpaceIDNumber` is not an address and
+        // doesn't wrap. Values outside CORESIZE must stay intact.
+        let out = assemble("pin 20000\nmov 0, 1\n").unwrap();
+        assert_eq!(out.pin, Some(20000));
     }
 }

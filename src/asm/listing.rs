@@ -12,6 +12,11 @@ pub struct ListingOutput {
     pub instructions: Vec<Instruction>,
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
+    /// Value of a `;pin N` directive (pmars's `pSpaceIDNumber`). Warriors
+    /// with matching pin values share their P-space cells (but not
+    /// `last_result`); `None` means each warrior gets its own private
+    /// slot. See pmars `pmars.c:pspace_init`.
+    pub pin: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

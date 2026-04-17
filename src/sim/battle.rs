@@ -6,47 +6,62 @@
 //! living warrior exactly one process-execution. A round ends when fewer
 //! than two warriors remain alive (one wins) or when `max_cycles` passes
 //! have completed (tie among survivors).
+//!
+//! Multi-warrior semantics mirror pmars sim.c:
+//!   * cycle budget is `max_cycles * n_warriors` slots (one slot = one
+//!     process execution), consumed linearly in `starter, starter+1, …`
+//!     order with dead warriors skipped;
+//!   * when a warrior dies with ≥ 2 still alive (only possible for 3+
+//!     warriors — 2-warrior battles end the instant anyone dies), the
+//!     remaining budget is shaved: `cycle = cycle - 1 - (cycle - 1) /
+//!     warriorsLeft_before_decrement` (sim.c:1280). This redistributes
+//!     the dead warrior's future slots to the survivors.
 
 use std::path::PathBuf;
 
 use crate::asm::listing::ListingOutput;
 use crate::sim::core::{Core, LoadError};
 use crate::sim::exec::{StepOutcome, step};
-use crate::sim::pspace::PSpace;
+use crate::sim::pspace::PSpaceStore;
 use crate::sim::warrior::Warrior;
 
 #[derive(Debug)]
 pub struct Battle {
     core: Core,
     warriors: Vec<Warrior>,
-    /// One PSpace per warrior. Persists across rounds when the caller
-    /// reuses it via `into_pspaces` / `Battle::with_pspaces`.
-    pspaces: Vec<PSpace>,
-    pspace_size: usize,
+    /// P-space storage shared across warriors by PIN. Caller may
+    /// thread the store between rounds via `into_pspaces` /
+    /// `Battle::with_pspaces`.
+    pspaces: PSpaceStore,
     max_cycles: u64,
     max_processes: u32,
 }
 
 impl Battle {
     pub fn new(core_size: usize, max_cycles: u64, max_processes: u32) -> Self {
-        Self::with_pspaces(core_size, max_cycles, max_processes, core_size / 16, Vec::new())
+        Self::with_pspaces(
+            core_size,
+            max_cycles,
+            max_processes,
+            PSpaceStore::new((core_size / 16).max(1), core_size as u32),
+        )
     }
 
-    /// Build a battle that reuses pre-existing PSpaces (one per warrior
-    /// you'll subsequently `load`). Use this to thread P-space state
-    /// across rounds in a multi-round tournament.
+    /// Build a battle using the supplied `PSpaceStore`. Use this to
+    /// thread P-space state (including `last_result` per warrior) across
+    /// the rounds of a multi-round tournament. The store's warrior
+    /// assignment is preserved, so warriors must be re-loaded in the
+    /// same order as the prior round.
     pub fn with_pspaces(
         core_size: usize,
         max_cycles: u64,
         max_processes: u32,
-        pspace_size: usize,
-        pspaces: Vec<PSpace>,
+        pspaces: PSpaceStore,
     ) -> Self {
         Self {
             core: Core::new(core_size),
             warriors: Vec::new(),
             pspaces,
-            pspace_size,
             max_cycles,
             max_processes,
         }
@@ -60,16 +75,18 @@ impl Battle {
         &self.warriors
     }
 
-    pub fn pspaces(&self) -> &[PSpace] {
+    pub fn pspaces(&self) -> &PSpaceStore {
         &self.pspaces
     }
 
-    /// Recover the (now-updated) PSpaces — feed them into the next round.
-    pub fn into_pspaces(self) -> Vec<PSpace> {
+    /// Recover the (now-updated) P-space store — feed it into the next
+    /// round via [`Battle::with_pspaces`].
+    pub fn into_pspaces(self) -> PSpaceStore {
         self.pspaces
     }
 
-    /// Load a warrior at `position`. Returns the assigned warrior id.
+    /// Load a warrior at `position`, picking up its `pin` value from the
+    /// listing. Returns the assigned warrior id.
     pub fn load(
         &mut self,
         name: Option<String>,
@@ -81,9 +98,8 @@ impl Battle {
         let loaded = self.core.load(listing, position, max_length)?;
         self.warriors
             .push(Warrior::new(id, name, loaded, self.max_processes));
-        if self.pspaces.len() <= id {
-            self.pspaces
-                .push(PSpace::new(self.pspace_size, self.core.size() as u32));
+        if self.pspaces.warrior_count() <= id {
+            self.pspaces.add_warrior(listing.pin);
         }
         Ok(id)
     }
@@ -95,12 +111,8 @@ impl Battle {
             return None;
         }
         let pc = self.warriors[wid].pop().unwrap();
-        let outcome = step(
-            &mut self.core,
-            &mut self.warriors[wid],
-            &mut self.pspaces[wid],
-            pc,
-        );
+        let mut view = self.pspaces.view_mut(wid);
+        let outcome = step(&mut self.core, &mut self.warriors[wid], &mut view, pc);
         Some((pc, outcome, self.warriors[wid].processes()))
     }
 
@@ -120,6 +132,21 @@ impl Battle {
     /// `simulator1()`), so multi-round battles are not equivalent to N
     /// independent runs unless the caller cycles `starter_id` through
     /// `0..warriors`.
+    ///
+    /// Uses pmars's slot-based budget model (sim.c `cycles2 = cycles *
+    /// warriors`): each step consumes one slot; when a warrior dies
+    /// with ≥ 2 still alive (only reachable in 3+ warrior battles —
+    /// 2-warrior rounds end the instant anyone dies), the remaining
+    /// slot budget is reduced via `cycle = cycle - 1 - (cycle - 1) /
+    /// warriorsLeft_before_dec`, *plus* one more from the implicit
+    /// `--cycle` after `continue`. Hence a "redistributed" death costs
+    /// the survivors `2 + (cycle-1)/wl` slots instead of the usual 1.
+    ///
+    /// Shape-preserving refactor from the original simple double loop:
+    /// the 2-warrior fast path (inner `for offset in 0..n`) is
+    /// identical to the pre-PSpace-refactor code — no budget math, no
+    /// extra branching — so it benches within noise of the older impl.
+    /// The slot budget only becomes load-bearing for `n >= 3`.
     pub fn run_from(&mut self, starter_id: usize) -> RoundResult {
         let n = self.warriors.len();
         if n == 0 {
@@ -130,43 +157,56 @@ impl Battle {
             };
         }
         let single_warrior = n == 1;
-        // Track live warrior count incrementally to keep the round-end
-        // check off the hot path. Initially every loaded warrior is alive.
         let mut alive_count = n;
-        for cycle in 0..self.max_cycles {
+        let redistribute_cycles = n >= 3;
+        let mut slots_remaining: u64 = self.max_cycles.saturating_mul(n as u64);
+        'outer: for cycle in 0..self.max_cycles {
             for offset in 0..n {
                 let wid = (starter_id + offset) % n;
                 if !self.warriors[wid].is_alive() {
                     continue;
                 }
                 let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
-                step(
-                    &mut self.core,
-                    &mut self.warriors[wid],
-                    &mut self.pspaces[wid],
-                    pc,
-                );
+                let mut view = self.pspaces.view_mut(wid);
+                step(&mut self.core, &mut self.warriors[wid], &mut view, pc);
+
                 if !self.warriors[wid].is_alive() {
                     alive_count -= 1;
+                    if single_warrior && alive_count == 0 {
+                        return self.finish(Outcome::AllDead, cycle + 1, vec![]);
+                    }
+                    if !single_warrior && alive_count <= 1 {
+                        let survivor = (0..n).find(|i| self.warriors[*i].is_alive());
+                        let (outcome, survivors) = match survivor {
+                            Some(w) => (Outcome::Winner(w), vec![w]),
+                            None => (Outcome::AllDead, vec![]),
+                        };
+                        return self.finish(outcome, cycle + 1, survivors);
+                    }
+                    if redistribute_cycles {
+                        // pmars sim.c:1280 — redistribute the dead
+                        // warrior's slice of the remaining budget over
+                        // the survivors. The extra `-1` accounts for
+                        // pmars's implicit `--cycle` after the
+                        // `continue` inside the switch.
+                        let wl = (alive_count + 1) as u64;
+                        let c_minus_1 = slots_remaining.saturating_sub(1);
+                        slots_remaining = slots_remaining
+                            .saturating_sub(2)
+                            .saturating_sub(c_minus_1 / wl);
+                    } else {
+                        slots_remaining = slots_remaining.saturating_sub(1);
+                    }
+                } else {
+                    slots_remaining = slots_remaining.saturating_sub(1);
                 }
-                // pmars ends the round the instant fewer than two
-                // warriors are alive — even mid-pass — so the surviving
-                // warrior doesn't get a "bonus" execution after the kill
-                // shot. Mirror that exactly.
-                if single_warrior && alive_count == 0 {
-                    return self.finish(Outcome::AllDead, cycle + 1, vec![]);
-                }
-                if !single_warrior && alive_count <= 1 {
-                    let survivor = (0..n).find(|i| self.warriors[*i].is_alive());
-                    let (outcome, survivors) = match survivor {
-                        Some(w) => (Outcome::Winner(w), vec![w]),
-                        None => (Outcome::AllDead, vec![]),
-                    };
-                    return self.finish(outcome, cycle + 1, survivors);
+
+                if redistribute_cycles && slots_remaining == 0 {
+                    break 'outer;
                 }
             }
         }
-        // Hit max_cycles: tie among all current survivors.
+
         let survivors: Vec<usize> = (0..n).filter(|i| self.warriors[*i].is_alive()).collect();
         let outcome = if single_warrior {
             if survivors.is_empty() {
@@ -174,6 +214,8 @@ impl Battle {
             } else {
                 Outcome::Winner(0)
             }
+        } else if survivors.len() == 1 {
+            Outcome::Winner(survivors[0])
         } else {
             Outcome::Tie
         };
@@ -185,7 +227,8 @@ impl Battle {
     fn finish(&mut self, outcome: Outcome, cycles: u64, survivors: Vec<usize>) -> RoundResult {
         let warriors_left = survivors.len() as u32;
         for (i, w) in self.warriors.iter().enumerate() {
-            self.pspaces[i].last_result = if w.is_alive() { warriors_left } else { 0 };
+            let v = if w.is_alive() { warriors_left } else { 0 };
+            self.pspaces.set_last_result(i, v);
         }
         RoundResult { outcome, cycles, survivors }
     }
@@ -266,19 +309,18 @@ mod tests {
 
     #[test]
     fn pspace_last_result_persists_across_rounds() {
-        use crate::sim::PSpace;
         // A warrior that just stores the round number into pspace
         // and immediately dies. Then verify last_result reflects the
         // round outcome (=0 since the warrior died alone).
         let dat = assemble("DAT.F #0, #0\nEND\n").unwrap();
-        let mut pspaces: Vec<PSpace> = Vec::new();
+        let mut store = PSpaceStore::new(500, 8000);
         for _ in 0..3 {
-            let mut battle = Battle::with_pspaces(8000, 100, 8, 500, std::mem::take(&mut pspaces));
+            let mut battle = Battle::with_pspaces(8000, 100, 8, std::mem::take(&mut store));
             battle.load(None, &dat, 0, 100).unwrap();
             let _r = battle.run();
-            pspaces = battle.into_pspaces();
+            store = battle.into_pspaces();
             // Single-warrior died → last_result = 0.
-            assert_eq!(pspaces[0].last_result, 0);
+            assert_eq!(store.last_result(0), 0);
         }
     }
 
@@ -294,5 +336,48 @@ mod tests {
         let r = battle.run();
         assert_eq!(r.outcome, Outcome::Winner(1));
         assert_eq!(r.cycles, 1);
+    }
+
+    #[test]
+    fn pinned_warriors_share_pspace_cells() {
+        // Two warriors with the same pin — STP in one is visible to LDP
+        // in the other.
+        let stp_writer = assemble(
+            "pin 7\n\
+             stp.b #99, #3\n\
+             dat #0, #0\n\
+             END\n",
+        )
+        .unwrap();
+        let ldp_reader = assemble(
+            "pin 7\n\
+             ldp.b #3, $1\n\
+             dat #0, #0\n\
+             END\n",
+        )
+        .unwrap();
+        let mut battle = Battle::new(8000, 10, 64);
+        battle.load(None, &stp_writer, 0, 100).unwrap();
+        battle.load(None, &ldp_reader, 100, 100).unwrap();
+        assert!(battle.pspaces().shares_pspace(0, 1));
+
+        // Run one pass: W0 executes STP (writes 99 into shared cell 3),
+        // W1 executes LDP which reads that cell 3 into core[101].b.
+        let _ = battle.run();
+        assert_eq!(battle.core().get(101).b, 99);
+    }
+
+    #[test]
+    fn unpinned_warriors_do_not_share_pspace() {
+        // No PIN directive — each warrior should get a private slot.
+        let writer = assemble("stp.b #77, #4\ndat #0, #0\nEND\n").unwrap();
+        let reader = assemble("ldp.b #4, $1\ndat #0, #0\nEND\n").unwrap();
+        let mut battle = Battle::new(8000, 10, 64);
+        battle.load(None, &writer, 0, 100).unwrap();
+        battle.load(None, &reader, 100, 100).unwrap();
+        assert!(!battle.pspaces().shares_pspace(0, 1));
+        let _ = battle.run();
+        // Reader saw 0 from its own uninitialised cell 4, not 77 from the writer.
+        assert_eq!(battle.core().get(101).b, 0);
     }
 }

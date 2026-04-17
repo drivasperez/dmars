@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use dmars::asm::{self, listing::ListingOutput};
-use dmars::sim::{Battle, PSpace};
+use dmars::sim::{Battle, PSpaceStore};
 
 #[path = "shared/mod.rs"]
 mod shared;
@@ -47,7 +47,7 @@ fn assemble(name: &str) -> ListingOutput {
 /// Run one round of dmars on the given pre-assembled warriors. Returns
 /// nothing; the bench just measures wall-clock.
 fn run_dmars_round(w1: &ListingOutput, w2: &ListingOutput, position: u32) {
-    let mut battle = Battle::with_pspaces(8000, 80000, 8000, 500, Vec::new());
+    let mut battle = Battle::with_pspaces(8000, 80000, 8000, PSpaceStore::new(500, 8000));
     battle.load(None, w1, 0, 100).expect("load w1");
     battle.load(None, w2, position, 100).expect("load w2");
     let _ = black_box(battle.run());
@@ -123,23 +123,22 @@ fn many_battles(c: &mut Criterion) {
 
     group.bench_function("dmars_grid", |b| {
         b.iter(|| {
-            let mut pspaces: Vec<PSpace> = Vec::new();
             for (w1, w2) in PAIRS {
                 let l1 = &listings[w1];
                 let l2 = &listings[w2];
                 for &pos in POSITIONS {
+                    // Independent battles per (pair, pos) cell — each
+                    // gets a fresh P-space store (no cross-battle
+                    // threading intended here).
                     let mut battle = Battle::with_pspaces(
                         8000,
                         80000,
                         8000,
-                        500,
-                        std::mem::take(&mut pspaces),
+                        PSpaceStore::new(500, 8000),
                     );
                     battle.load(None, l1, 0, 100).expect("load");
                     battle.load(None, l2, pos, 100).expect("load");
                     let _ = black_box(battle.run());
-                    pspaces = battle.into_pspaces();
-                    pspaces.clear(); // independent battles per (pair, pos) cell
                 }
             }
         })

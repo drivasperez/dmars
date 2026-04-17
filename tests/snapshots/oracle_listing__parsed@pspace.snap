@@ -52,4 +52,5 @@ ListingOutput {
     ],
     warnings: [],
     errors: [],
+    pin: None,
 }

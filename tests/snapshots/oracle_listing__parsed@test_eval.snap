@@ -36,4 +36,5 @@ ListingOutput {
         "Warning in line 5: ';assert 123456789012345678901 '\n        Invalid ';assert' parameter",
     ],
     errors: [],
+    pin: None,
 }

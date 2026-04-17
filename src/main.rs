@@ -21,7 +21,7 @@ use clap::{Parser, Subcommand};
 use dmars::asm::encoder::Config;
 use dmars::asm::listing::{ListingOutput, OrgTarget};
 use dmars::asm::{AssembleError, assemble_with};
-use dmars::sim::{Battle, LoadError, Outcome, RoundResult};
+use dmars::sim::{Battle, LoadError, Outcome, PSpaceStore, RoundResult};
 
 #[derive(Parser)]
 #[command(
@@ -276,11 +276,11 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     let mut wins = vec![0u32; sources.len()];
     let mut ties = 0u32;
     let mut last_round_cycles = 0u64;
-    // PSpace persists across rounds (per pmars). The first round
-    // initialises one PSpace per warrior; subsequent rounds receive the
-    // updated state.
+    // P-space persists across rounds (per pmars). The store retains
+    // both per-warrior last_result and (optionally shared via PIN) cell
+    // slots so all round-to-round state threads through unchanged.
     let pspace_size = (args.core_size / 16).max(1) as usize;
-    let mut pspaces: Vec<dmars::sim::PSpace> = Vec::new();
+    let mut pspaces = PSpaceStore::new(pspace_size, core_size);
 
     for round in 0..args.rounds {
         let positions = &per_round_positions[round as usize];
@@ -288,7 +288,6 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
             core_size as usize,
             args.max_cycles as u64,
             args.max_processes as u32,
-            pspace_size,
             std::mem::take(&mut pspaces),
         );
         for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
@@ -327,7 +326,7 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
                 result.cycles
             );
         }
-        // Reclaim the PSpaces for the next round.
+        // Reclaim the P-space store for the next round.
         pspaces = battle.into_pspaces();
     }
 
@@ -347,9 +346,11 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
 /// `simulator1()` does. This is what makes a `dmars run -r N --position
 /// X` invocation diff bit-for-bit against `pmars -b -r N -F X`.
 ///
-/// For 1 warrior, position is always 0. For 3+ warriors, falls back to
-/// pinning every round to the same overrides (the multi-warrior posit/
-/// npos algorithms aren't ported yet — see pmars `pos.c`).
+/// For 1 warrior, position is always 0. For 3+ warriors, uses pmars's
+/// `posit()`/`npos()` per round, seeded from the first `--position` (or
+/// `min_distance` if unset) to match `pmars -F <value>` behaviour.
+/// If enough overrides are supplied to pin *every* warrior, they take
+/// precedence and the RNG path is skipped.
 fn resolve_positions(
     sources: &[(PathBuf, ListingOutput)],
     core_size: u32,
@@ -362,6 +363,15 @@ fn resolve_positions(
     if sources.is_empty() {
         return Err(RunError::Config("no warriors loaded".into()));
     }
+
+    // Full pin: user pinned every warrior; honour those every round.
+    if overrides.len() >= n {
+        let fixed: Vec<u32> = (0..n)
+            .map(|i| overrides[i].rem_euclid(core_size as i64) as u32)
+            .collect();
+        return Ok((0..rounds).map(|_| fixed.clone()).collect());
+    }
+
     if n == 2 {
         let f_value = overrides.first().copied().unwrap_or(min_distance);
         let positions = rng::positions_for_2warrior_battle(
@@ -372,19 +382,25 @@ fn resolve_positions(
         );
         return Ok(positions.into_iter().map(|p| vec![0, p]).collect());
     }
-    // 1- or 3+-warrior: pin each round to the resolved fixed positions.
-    let fixed: Vec<u32> = (0..n)
-        .map(|i| {
-            if let Some(p) = overrides.get(i) {
-                p.rem_euclid(core_size as i64) as u32
-            } else if i == 0 {
-                0
-            } else {
-                ((min_distance * i as i64).rem_euclid(core_size as i64)) as u32
-            }
-        })
-        .collect();
-    Ok((0..rounds).map(|_| fixed.clone()).collect())
+
+    if n == 1 {
+        return Ok((0..rounds).map(|_| vec![0u32]).collect());
+    }
+
+    // 3+ warriors, RNG path. pmars seed is `SWITCH_Fnum - separation`
+    // (sim.c:321); thread it across rounds so posit()'s per-round
+    // advancement matches pmars exactly.
+    let f_value = overrides.first().copied().unwrap_or(min_distance);
+    let separation = min_distance.max(1) as u32;
+    let mut seed = (f_value as i32).wrapping_sub(separation as i32);
+    let mut per_round = Vec::with_capacity(rounds as usize);
+    for _ in 0..rounds {
+        let (positions, new_seed) =
+            rng::positions_for_nwarrior_battle(seed, n, core_size, separation);
+        per_round.push(positions);
+        seed = new_seed;
+    }
+    Ok(per_round)
 }
 
 /// Trace mode: dump the loaded core, then step the battle one cycle at a

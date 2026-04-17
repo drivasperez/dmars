@@ -151,3 +151,70 @@ fn rave_vs_aeka_p500() { compare("rave", "aeka", 500); }
 
 #[test]
 fn validate_vs_flashpaper_p3000() { compare("validate", "flashpaper", 3000); }
+
+// --- PIN sharing: `pina` and `pinb` declare `pin 42`, so pmars allocates
+//     one cell array shared between them. `pinb` writes 777 into shared
+//     cell 5 each round; from round 2 onward, `pina` reads it via LDP
+//     (starter rotation puts W1 first) and dies because it sees the
+//     partner's marker. Without PIN sharing, pina's private cell stays
+//     at 0 and every round ties — so this test fails loudly if PIN
+//     allocation regresses. ---
+
+#[test]
+fn pina_vs_pinb_p3000_r5() { compare_rounds("pina", "pinb", 3000, 5); }
+#[test]
+fn pina_vs_pinb_p1000_r5() { compare_rounds("pina", "pinb", 1000, 5); }
+#[test]
+fn pina_vs_pinb_p5500_r10() { compare_rounds("pina", "pinb", 5500, 10); }
+
+// --- 3-warrior battles: pmars's posit()/npos() positioning. Seed is
+// derived from `-F <value> - separation`, same for both implementations.
+// posit() advances the seed before placing each warrior; npos() is the
+// sorted-then-shuffled backup when posit() can't satisfy the separation
+// constraint. Multi-round cases exercise the cycle-redistribution-on-
+// death path too (sim.c:1280). ---
+
+fn compare_rounds_3w(w1: &str, w2: &str, w3: &str, position: u32, rounds: u32) {
+    let p1 = warrior(w1);
+    let p2 = warrior(w2);
+    let p3 = warrior(w3);
+    let warriors = [p1.as_path(), p2.as_path(), p3.as_path()];
+    let pmars = run_pmars_battle(rounds, position, &warriors);
+    let dmars = run_dmars_battle(rounds, position, &warriors);
+    assert_eq!(
+        dmars, pmars,
+        "{w1} vs {w2} vs {w3} @ F={position} rounds={rounds}: dmars={dmars} pmars={pmars}"
+    );
+}
+
+#[test]
+fn aeka_flashpaper_rave_p2000_r1() {
+    compare_rounds_3w("aeka", "flashpaper", "rave", 2000, 1);
+}
+#[test]
+fn aeka_flashpaper_rave_p2000_r5() {
+    compare_rounds_3w("aeka", "flashpaper", "rave", 2000, 5);
+}
+#[test]
+fn rave_aeka_flashpaper_p5000_r3() {
+    compare_rounds_3w("rave", "aeka", "flashpaper", 5000, 3);
+}
+
+fn compare_rounds_4w(w1: &str, w2: &str, w3: &str, w4: &str, position: u32, rounds: u32) {
+    let p1 = warrior(w1);
+    let p2 = warrior(w2);
+    let p3 = warrior(w3);
+    let p4 = warrior(w4);
+    let warriors = [p1.as_path(), p2.as_path(), p3.as_path(), p4.as_path()];
+    let pmars = run_pmars_battle(rounds, position, &warriors);
+    let dmars = run_dmars_battle(rounds, position, &warriors);
+    assert_eq!(
+        dmars, pmars,
+        "{w1} {w2} {w3} {w4} @ F={position} rounds={rounds}: dmars={dmars} pmars={pmars}"
+    );
+}
+
+#[test]
+fn four_warrior_p500_r10() {
+    compare_rounds_4w("aeka", "flashpaper", "rave", "validate", 500, 10);
+}

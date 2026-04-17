@@ -22,7 +22,7 @@
 
 use crate::sim::cell::{Cell, Field, Mode, Modifier, Op};
 use crate::sim::core::Core;
-use crate::sim::pspace::PSpace;
+use crate::sim::pspace::PSpaceView;
 use crate::sim::warrior::Warrior;
 
 /// Outcome of a single cycle for the executing process.
@@ -143,7 +143,7 @@ fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
 pub fn step(
     core: &mut Core,
     warrior: &mut Warrior,
-    pspace: &mut PSpace,
+    pspace: &mut PSpaceView<'_>,
     pc: u32,
 ) -> StepOutcome {
     let cs = core.size() as u32;
@@ -266,46 +266,62 @@ pub fn step(
         }
 
         Op::Ldp => {
-            exec_ldp(core, pspace, modifier, &a_op, &b_op);
+            exec_ldp(core, pspace, modifier, ir, &a_op, &b_op);
             warrior.push(next_pc);
             StepOutcome::Continue
         }
         Op::Stp => {
-            exec_stp(pspace, modifier, &a_op, &b_op);
+            exec_stp(pspace, modifier, ir, &a_op, &b_op);
             warrior.push(next_pc);
             StepOutcome::Continue
         }
     }
 }
 
-/// LDP: load from pspace[index] into B-operand cell. The (src, dst)
-/// field pair follows pmars's modifier table (note: F/X/I behave like
-/// B — single-field, not parallel).
-fn exec_ldp(core: &mut Core, pspace: &PSpace, modifier: Modifier, a: &Operand, b: &Operand) {
-    let (src, dst) = ldp_stp_fields(modifier);
+/// LDP: load from pspace[index] into a field of the B-operand cell.
+/// Mirrors pmars sim.c:1307-1332 exactly. Key quirk: modifiers with
+/// source B (.B/.F/.X/.I and .BA) read the *raw* instruction A-field
+/// (`ir.a`) as the pspace index, bypassing operand evaluation — so
+/// predecrement/postincrement side-effects on A don't change which
+/// pspace cell is read. Modifier .A and .AB read from the *resolved*
+/// A-operand's A-field.
+fn exec_ldp(
+    core: &mut Core,
+    pspace: &mut PSpaceView<'_>,
+    modifier: Modifier,
+    ir: Cell,
+    a: &Operand,
+    b: &Operand,
+) {
+    let (index, dest_field) = match modifier {
+        Modifier::A => (a.a_field, Field::A),
+        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (ir.a, Field::B),
+        Modifier::AB => (a.a_field, Field::B),
+        Modifier::BA => (ir.a, Field::A),
+    };
     let mut dest = core.get(b.addr);
-    dst.set_in_cell(&mut dest, pspace.read(a.read(src)));
+    dest_field.set_in_cell(&mut dest, pspace.read(index));
     core.set(b.addr, dest);
 }
 
-/// STP: store A-operand value into pspace[index]. Index from B-operand.
-fn exec_stp(pspace: &mut PSpace, modifier: Modifier, a: &Operand, b: &Operand) {
-    let (src, dst) = ldp_stp_fields(modifier);
-    pspace.write(b.read(dst), a.read(src));
-}
-
-/// LDP/STP modifier table. The `dst` slot in LDP is the cell field
-/// written; in STP it's the field of B used as the pspace index.
-/// .F/.X/.I behave the same as .B (single-field), unlike the
-/// arithmetic ops where they touch both fields.
-fn ldp_stp_fields(modifier: Modifier) -> (Field, Field) {
-    use Field::{A, B};
-    match modifier {
-        Modifier::A => (A, A),
-        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (B, B),
-        Modifier::AB => (A, B),
-        Modifier::BA => (B, A),
-    }
+/// STP: store into pspace[index]. Matches pmars sim.c:1334-1355. As
+/// with LDP, modifiers with source B use the raw IR values for both
+/// the pspace index and the stored value; modifier .A and .AB source
+/// from resolved A-operand / B-operand A-fields.
+fn exec_stp(
+    pspace: &mut PSpaceView<'_>,
+    modifier: Modifier,
+    ir: Cell,
+    a: &Operand,
+    b: &Operand,
+) {
+    let (index, value) = match modifier {
+        Modifier::A => (b.a_field, a.a_field),
+        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (ir.b, ir.a),
+        Modifier::AB => (ir.b, a.a_field),
+        Modifier::BA => (b.a_field, ir.a),
+    };
+    pspace.write(index, value);
 }
 
 fn exec_mov(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand) {
@@ -408,26 +424,29 @@ mod tests {
     use super::*;
     use crate::asm::assemble;
     use crate::sim::core::Core;
+    use crate::sim::pspace::PSpaceStore;
     use crate::sim::warrior::Warrior;
 
-    fn one_warrior(source: &str, core_size: usize) -> (Core, Warrior, PSpace) {
+    fn one_warrior(source: &str, core_size: usize) -> (Core, Warrior, PSpaceStore) {
         let listing = assemble(source).unwrap();
         let mut core = Core::new(core_size);
         let loaded = core.load(&listing, 0, 100).unwrap();
         let warrior = Warrior::new(0, None, loaded, 64);
-        let pspace = PSpace::new((core_size / 16).max(1), core_size as u32);
-        (core, warrior, pspace)
+        let mut store = PSpaceStore::new((core_size / 16).max(1), core_size as u32);
+        store.add_warrior(None);
+        (core, warrior, store)
     }
 
     fn run_to_death(
         core: &mut Core,
         warrior: &mut Warrior,
-        pspace: &mut PSpace,
+        pspace: &mut PSpaceStore,
         max_cycles: u64,
     ) -> u64 {
         for cycle in 0..max_cycles {
             let pc = warrior.pop().unwrap();
-            if step(core, warrior, pspace, pc) == StepOutcome::Died && !warrior.is_alive() {
+            let mut view = pspace.view_mut(0);
+            if step(core, warrior, &mut view, pc) == StepOutcome::Died && !warrior.is_alive() {
                 return cycle + 1;
             }
         }
@@ -438,7 +457,7 @@ mod tests {
     fn dat_dies_immediately() {
         let (mut core, mut warrior, mut pspace) = one_warrior("DAT.F #0, #0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        assert_eq!(step(&mut core, &mut warrior, &mut pspace, pc), StepOutcome::Died);
+        assert_eq!(step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc), StepOutcome::Died);
         assert!(!warrior.is_alive());
     }
 
@@ -447,7 +466,7 @@ mod tests {
         let (mut core, mut warrior, mut pspace) = one_warrior("MOV.I $0, $1\nEND\n", 8);
         for cycle in 0..16 {
             let pc = warrior.pop().unwrap();
-            let outcome = step(&mut core, &mut warrior, &mut pspace, pc);
+            let outcome = step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
             assert_eq!(outcome, StepOutcome::Continue, "cycle {cycle}");
             // After the move, the next cell should also be a MOV.
             let next_pc = (pc + 1) % 8;
@@ -462,7 +481,7 @@ mod tests {
         for _ in 0..5 {
             let pc = warrior.pop().unwrap();
             assert_eq!(pc, 0);
-            assert_eq!(step(&mut core, &mut warrior, &mut pspace, pc), StepOutcome::Continue);
+            assert_eq!(step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc), StepOutcome::Continue);
         }
     }
 
@@ -472,7 +491,7 @@ mod tests {
         // Ordering matters because the FIFO determines what runs next.
         let (mut core, mut warrior, mut pspace) = one_warrior("SPL.B $0, $0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace, pc);
+        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
         assert_eq!(warrior.processes(), 2);
         // Continuation pops first.
         assert_eq!(warrior.pop(), Some(1));
@@ -507,7 +526,7 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace, pc);
+        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
         let target = core.get(1);
         assert_eq!(target.b, 15); // 10 + 5
         assert_eq!(target.a, 0); // unchanged
@@ -523,7 +542,7 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace, pc);
+        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
         // 5 == core[pc+1].b == 0? No. So next pc = 1.
         assert_eq!(warrior.pop().unwrap(), 1);
 
@@ -535,7 +554,7 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace, pc);
+        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
         // 5 == core[pc+2].b == 5? Yes, skip → next pc = 2.
         assert_eq!(warrior.pop().unwrap(), 2);
     }
@@ -551,7 +570,7 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace, pc);
+        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
         // base cell at pc+2 had b=5, predec to 4, then MOV writes the
         // instruction to pc+2+4 = pc+6.
         assert_eq!(core.get(2).b, 4);
