@@ -5,7 +5,7 @@
 use crate::asm::listing::{ListingOutput, OrgTarget};
 use crate::sim::cell::{Cell, CellDecodeError, cell_from_instruction};
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Core {
     cells: Vec<Cell>,
 }

@@ -36,7 +36,7 @@ const UNASSIGNED_SLOT: usize = usize::MAX;
 /// Pin values in `pin_to_slot` are remembered so that if the caller
 /// rebuilds a `Battle` for a second round and re-loads warriors in the
 /// same order, the pin→slot mapping is stable.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PSpaceStore {
     slots: Vec<Box<[u32]>>,
     last_results: Vec<u32>,

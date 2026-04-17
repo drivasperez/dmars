@@ -25,7 +25,7 @@ use crate::sim::exec::{StepOutcome, step};
 use crate::sim::pspace::PSpaceStore;
 use crate::sim::warrior::Warrior;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Battle {
     core: Core,
     warriors: Vec<Warrior>,

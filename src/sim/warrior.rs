@@ -5,7 +5,7 @@
 
 use crate::sim::core::LoadedWarrior;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warrior {
     pub id: usize,
     pub name: Option<String>,

@@ -3,6 +3,11 @@ name = "dmars"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Ratatui-based visualiser (`dmars watch`). Off by default so headless
+# CI and library consumers don't pull in ratatui/crossterm.
+tui = []
+
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
 memchr = "2.7.5"
@@ -12,6 +17,7 @@ thiserror = "2.0.15"
 [dev-dependencies]
 criterion = { version = "0.7", features = ["html_reports"] }
 insta = { version = "1.43.1", features = ["yaml"] }
+proptest = "1.5"
 
 [[bench]]
 name = "ptoken_lexer"
