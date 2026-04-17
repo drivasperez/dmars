@@ -21,6 +21,7 @@ ListingOutput {
             a_value: 1,
             b_mode: '$',
             b_value: 7,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -30,6 +31,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 10,
+            source_line: None,
         },
     ],
     warnings: [

@@ -241,6 +241,7 @@ fn encode_instruction(
         a_value,
         b_mode: parsed.b_mode,
         b_value,
+        source_line: line.source_line,
     })
 }
 
@@ -758,6 +759,23 @@ mod tests {
     #[test]
     fn icws88_rejects_pin_directive() {
         expect_icws88_error("pin 42\nmov 1, 2\nend\n", "PIN");
+    }
+
+    #[test]
+    fn source_line_propagates_to_instruction() {
+        let out = assemble("mov 1, 2\n; comment\nadd 3, 4\nend\n").unwrap();
+        let lines: Vec<_> = out.instructions.iter().map(|i| i.source_line).collect();
+        assert_eq!(lines, vec![Some(1), Some(3)]);
+    }
+
+    #[test]
+    fn source_line_none_for_for_expanded_instructions() {
+        // Until M1.2, FOR-unrolled instructions have no outer source
+        // line attached.
+        let out = assemble("for 3\nmov 0, 0\nrof\nmov 9, 9\nend\n").unwrap();
+        let lines: Vec<_> = out.instructions.iter().map(|i| i.source_line).collect();
+        // Three FOR-generated `mov 0,0` (None) + trailing `mov 9,9` @4.
+        assert_eq!(lines, vec![None, None, None, Some(4)]);
     }
 
     #[test]

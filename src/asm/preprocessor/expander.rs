@@ -39,6 +39,12 @@ pub struct ExpandedLine {
     pub content: ExpandedContent,
     /// Starting source byte of the line (for error reporting).
     pub span: Span,
+    /// 1-indexed line in the original source, if computable. `None`
+    /// when this line was produced by `FOR/ROF` expansion — the
+    /// embedded lexer runs on a body substring so its span refers to
+    /// that substring, not the outer file. M1.2 replaces that with
+    /// proper shift-by-body-origin tracking.
+    pub source_line: Option<u32>,
 }
 
 /// The content of an expanded line.
@@ -156,6 +162,13 @@ struct Expander<'p> {
     /// trailing content (e.g. email signatures embedded in `.red`
     /// posts to rec.games.corewar).
     end_seen: bool,
+    /// Non-zero while `expand_embedded_source` is re-running the
+    /// pipeline on a FOR-body substring. In that context spans are
+    /// relative to the substring, not the outer file, so we can't
+    /// derive a valid `source_line`. M1.2 replaces this with a
+    /// body-origin offset that can shift spans back into the outer
+    /// source's coordinate system.
+    embedded_depth: u32,
 }
 
 impl<'p> Expander<'p> {
@@ -166,6 +179,19 @@ impl<'p> Expander<'p> {
             text_macros: HashMap::new(),
             output: Vec::new(),
             end_seen: false,
+            embedded_depth: 0,
+        }
+    }
+
+    /// Compute the 1-indexed outer-source line for a span, or `None` if
+    /// the span refers to an embedded FOR-body substring (see
+    /// `embedded_depth`).
+    #[inline]
+    fn source_line_for(&self, source: &str, span: Span) -> Option<u32> {
+        if self.embedded_depth == 0 {
+            Some(span.beginning(source).line())
+        } else {
+            None
         }
     }
 
@@ -236,10 +262,12 @@ impl<'p> Expander<'p> {
                     let mut all_labels = std::mem::take(&mut self.pending_labels);
                     all_labels.extend(leading_labels.iter().cloned());
                     if !all_labels.is_empty() {
+                        let source_line = self.source_line_for(source, *header_span);
                         self.output.push(ExpandedLine {
                             labels: all_labels,
                             content: ExpandedContent::LabelMarker,
                             span: *header_span,
+                            source_line,
                         });
                     }
                     self.process_for(
@@ -350,7 +378,10 @@ impl<'p> Expander<'p> {
         let tokens = lexer.tokens();
         let normalized = NormalizedWarriorFile::from_tokens(tokens.clone())?;
         let blocks = build_blocks(&tokens, normalized.lines(), source)?;
-        self.process_blocks(source, &tokens, normalized.lines(), &blocks)
+        self.embedded_depth += 1;
+        let result = self.process_blocks(source, &tokens, normalized.lines(), &blocks);
+        self.embedded_depth -= 1;
+        result
     }
 
     /// Evaluate the FOR count expression: render tokens, substitute text
@@ -473,10 +504,12 @@ impl<'p> Expander<'p> {
             let mut text = String::with_capacity(body.len());
             self.expand_text_into(&body, &mut visit, &mut text)?;
             let labels = std::mem::take(&mut self.pending_labels);
+            let source_line = self.source_line_for(source, span);
             self.output.push(ExpandedLine {
                 labels,
                 content: ExpandedContent::Instruction { text },
                 span,
+                source_line,
             });
             return Ok(());
         }
@@ -492,10 +525,12 @@ impl<'p> Expander<'p> {
             PTokenKind::Opcode => {
                 let text = self.render_and_expand_tokens(rest, source)?;
                 let labels = std::mem::take(&mut self.pending_labels);
+                let source_line = self.source_line_for(source, span);
                 self.output.push(ExpandedLine {
                     labels,
                     content: ExpandedContent::Instruction { text },
                     span,
+                    source_line,
                 });
                 Ok(())
             }
@@ -517,10 +552,12 @@ impl<'p> Expander<'p> {
                         } else {
                             Some(trimmed.to_string())
                         };
+                        let source_line = self.source_line_for(source, span);
                         self.output.push(ExpandedLine {
                             labels,
                             content: ExpandedContent::End { expr },
                             span,
+                            source_line,
                         });
                         self.end_seen = true;
                         Ok(())
@@ -535,10 +572,12 @@ impl<'p> Expander<'p> {
                         if self.lookup_macro(name).is_some() {
                             let text = self.render_and_expand_tokens(rest, source)?;
                             let labels = std::mem::take(&mut self.pending_labels);
+                            let source_line = self.source_line_for(source, span);
                             self.output.push(ExpandedLine {
                                 labels,
                                 content: ExpandedContent::Instruction { text },
                                 span,
+                                source_line,
                             });
                             Ok(())
                         } else {
@@ -567,10 +606,12 @@ impl<'p> Expander<'p> {
         let labels = std::mem::take(&mut self.pending_labels);
         let expanded = self.render_and_expand_tokens(&rest[1..], source)?;
         let expr_text = expanded.trim().to_string();
+        let source_line = self.source_line_for(source, span);
         self.output.push(ExpandedLine {
             labels,
             content: build(expr_text),
             span,
+            source_line,
         });
         Ok(())
     }
@@ -900,5 +941,26 @@ mod tests {
         // comparisons evaluate to 0 and skip the body.
         let program = expand_source("for 2 > 3\nmov 0, 0\nrof\nmov 1, 2\n").unwrap();
         assert_eq!(program.lines.len(), 1);
+    }
+
+    #[test]
+    fn source_line_tracks_outer_source() {
+        let program = expand_source("mov 1, 2\n; comment\nadd 3, 4\nend\n").unwrap();
+        let lines: Vec<_> = program.lines.iter().map(|l| l.source_line).collect();
+        // mov@1, add@3, end@4
+        assert_eq!(lines, vec![Some(1), Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn source_line_none_for_for_expanded_lines() {
+        // FOR bodies re-run the pipeline on a substring; until M1.2
+        // adds body-origin shifting, those spans can't be translated
+        // back to outer-source lines. `source_line` must be `None`.
+        let program = expand_source("for 2\nmov 0, 0\nrof\nmov 1, 2\n").unwrap();
+        assert_eq!(program.lines.len(), 3);
+        assert_eq!(program.lines[0].source_line, None);
+        assert_eq!(program.lines[1].source_line, None);
+        // The trailing `mov 1, 2` is outside the FOR — must carry its line.
+        assert_eq!(program.lines[2].source_line, Some(4));
     }
 }

@@ -21,6 +21,7 @@ ListingOutput {
             a_value: 85,
             b_mode: '$',
             b_value: 3504,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -30,6 +31,7 @@ ListingOutput {
             a_value: 85,
             b_mode: '$',
             b_value: 3494,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -39,6 +41,7 @@ ListingOutput {
             a_value: 12,
             b_mode: '@',
             b_value: 10,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -48,6 +51,7 @@ ListingOutput {
             a_value: 11,
             b_mode: '<',
             b_value: 8,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -57,6 +61,7 @@ ListingOutput {
             a_value: 10,
             b_mode: '<',
             b_value: 7,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -66,6 +71,7 @@ ListingOutput {
             a_value: 9,
             b_mode: '<',
             b_value: 6,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -75,6 +81,7 @@ ListingOutput {
             a_value: 5,
             b_mode: '<',
             b_value: -2856,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -84,6 +91,7 @@ ListingOutput {
             a_value: 7,
             b_mode: '<',
             b_value: 4,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -93,6 +101,7 @@ ListingOutput {
             a_value: 1,
             b_mode: '<',
             b_value: -2856,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -102,6 +111,7 @@ ListingOutput {
             a_value: 1,
             b_mode: '<',
             b_value: -2856,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -111,6 +121,7 @@ ListingOutput {
             a_value: 75,
             b_mode: '<',
             b_value: -10,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -120,6 +131,7 @@ ListingOutput {
             a_value: -2,
             b_mode: '#',
             b_value: -692,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -129,6 +141,7 @@ ListingOutput {
             a_value: -1,
             b_mode: '#',
             b_value: -692,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -138,6 +151,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '#',
             b_value: 87,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -147,6 +161,7 @@ ListingOutput {
             a_value: 85,
             b_mode: '#',
             b_value: 6,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -156,6 +171,7 @@ ListingOutput {
             a_value: 6,
             b_mode: '$',
             b_value: 1,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -165,6 +181,7 @@ ListingOutput {
             a_value: -1,
             b_mode: '<',
             b_value: -2857,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -174,6 +191,7 @@ ListingOutput {
             a_value: 3,
             b_mode: '$',
             b_value: -2,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -183,6 +201,7 @@ ListingOutput {
             a_value: -2,
             b_mode: '<',
             b_value: -2859,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -192,6 +211,7 @@ ListingOutput {
             a_value: 190,
             b_mode: '<',
             b_value: -190,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -201,6 +221,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -210,6 +231,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -219,6 +241,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -228,6 +251,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -237,6 +261,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -246,6 +271,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -255,6 +281,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -264,6 +291,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -273,6 +301,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -282,6 +311,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -291,6 +321,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -300,6 +331,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -309,6 +341,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -318,6 +351,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -327,6 +361,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -336,6 +371,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -345,6 +381,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -354,6 +391,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -363,6 +401,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -372,6 +411,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -381,6 +421,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -390,6 +431,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -399,6 +441,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -408,6 +451,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -417,6 +461,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -426,6 +471,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -435,6 +481,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -444,6 +491,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -453,6 +501,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -462,6 +511,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -471,6 +521,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -480,6 +531,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -489,6 +541,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -498,6 +551,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -507,6 +561,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -516,6 +571,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -525,6 +581,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -534,6 +591,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -543,6 +601,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -552,6 +611,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -561,6 +621,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -570,6 +631,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -579,6 +641,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -588,6 +651,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -597,6 +661,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -606,6 +671,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -615,6 +681,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -624,6 +691,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -633,6 +701,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -642,6 +711,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -651,6 +721,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -660,6 +731,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -669,6 +741,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -678,6 +751,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -687,6 +761,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -696,6 +771,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -705,6 +781,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -714,6 +791,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -723,6 +801,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -732,6 +811,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -741,6 +821,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -750,6 +831,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -759,6 +841,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -768,6 +851,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -777,6 +861,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -786,6 +871,7 @@ ListingOutput {
             a_value: 1334,
             b_mode: '$',
             b_value: 2668,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -795,6 +881,7 @@ ListingOutput {
             a_value: 1333,
             b_mode: '$',
             b_value: 2667,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -804,6 +891,7 @@ ListingOutput {
             a_value: -1911,
             b_mode: '$',
             b_value: 3421,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -813,6 +901,7 @@ ListingOutput {
             a_value: 752,
             b_mode: '$',
             b_value: -1916,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -822,6 +911,7 @@ ListingOutput {
             a_value: 3415,
             b_mode: '$',
             b_value: 747,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -831,6 +921,7 @@ ListingOutput {
             a_value: -1922,
             b_mode: '$',
             b_value: 3410,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -840,6 +931,7 @@ ListingOutput {
             a_value: -1913,
             b_mode: '$',
             b_value: 3419,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -849,6 +941,7 @@ ListingOutput {
             a_value: 750,
             b_mode: '$',
             b_value: -1918,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -858,6 +951,7 @@ ListingOutput {
             a_value: 3413,
             b_mode: '$',
             b_value: 745,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -867,6 +961,7 @@ ListingOutput {
             a_value: -1924,
             b_mode: '$',
             b_value: 3408,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -876,6 +971,7 @@ ListingOutput {
             a_value: 3403,
             b_mode: '$',
             b_value: 736,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -885,6 +981,7 @@ ListingOutput {
             a_value: -1932,
             b_mode: '$',
             b_value: 3401,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -894,6 +991,7 @@ ListingOutput {
             a_value: 733,
             b_mode: '$',
             b_value: -1934,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -903,6 +1001,7 @@ ListingOutput {
             a_value: 3398,
             b_mode: '$',
             b_value: 731,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -912,6 +1011,7 @@ ListingOutput {
             a_value: -1937,
             b_mode: '$',
             b_value: 3396,
+            source_line: None,
         },
     ],
     warnings: [],

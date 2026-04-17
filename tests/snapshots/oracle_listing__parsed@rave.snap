@@ -21,6 +21,7 @@ ListingOutput {
             a_value: 11,
             b_mode: '$',
             b_value: 1,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -30,6 +31,7 @@ ListingOutput {
             a_value: 125,
             b_mode: '$',
             b_value: 113,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -39,6 +41,7 @@ ListingOutput {
             a_value: 24,
             b_mode: '$',
             b_value: -1,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -48,6 +51,7 @@ ListingOutput {
             a_value: -3,
             b_mode: '<',
             b_value: -308,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -57,6 +61,7 @@ ListingOutput {
             a_value: 14,
             b_mode: '$',
             b_value: 2,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -66,6 +71,7 @@ ListingOutput {
             a_value: 4,
             b_mode: '>',
             b_value: -4,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -75,6 +81,7 @@ ListingOutput {
             a_value: -1,
             b_mode: '#',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -84,6 +91,7 @@ ListingOutput {
             a_value: 14,
             b_mode: '$',
             b_value: -6,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -93,6 +101,7 @@ ListingOutput {
             a_value: -8,
             b_mode: '$',
             b_value: -8,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -102,6 +111,7 @@ ListingOutput {
             a_value: 0,
             b_mode: '$',
             b_value: 0,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -111,6 +121,7 @@ ListingOutput {
             a_value: 1,
             b_mode: '<',
             b_value: -4,
+            source_line: None,
         },
         Instruction {
             label: None,
@@ -120,6 +131,7 @@ ListingOutput {
             a_value: -42,
             b_mode: '<',
             b_value: -42,
+            source_line: None,
         },
     ],
     warnings: [],

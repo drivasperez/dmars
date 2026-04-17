@@ -245,6 +245,7 @@ fn parse_instruction_line(line: &str) -> Option<dmars::asm::listing::Instruction
         a_value,
         b_mode,
         b_value,
+        source_line: None,
     })
 }
 

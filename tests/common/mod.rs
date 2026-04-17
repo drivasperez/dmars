@@ -547,6 +547,9 @@ fn parse_instruction_line(line: &str) -> Option<Instruction> {
         a_value,
         b_mode,
         b_value,
+        // pmars `-A` output carries no source-line info; oracle
+        // `Instruction`s reconstructed from it leave this as None.
+        source_line: None,
     })
 }
 

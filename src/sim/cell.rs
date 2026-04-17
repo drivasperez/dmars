@@ -337,6 +337,7 @@ mod tests {
             a_value: -1,
             b_mode: '$',
             b_value: -8001,
+            source_line: None,
         };
         let cell = cell_from_instruction(&inst, 8000).unwrap();
         assert_eq!(cell.a, 7999);

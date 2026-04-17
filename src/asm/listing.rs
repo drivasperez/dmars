@@ -38,4 +38,9 @@ pub struct Instruction {
     pub a_value: i64,
     pub b_mode: char,
     pub b_value: i64,
+    /// 1-indexed line in the original `.red` source that this instruction
+    /// came from, if known. `None` for instructions produced by
+    /// `FOR/ROF` expansion (fixed in a follow-up) and for `Instruction`s
+    /// reconstructed from pmars `-A` output (which carries no line info).
+    pub source_line: Option<u32>,
 }
