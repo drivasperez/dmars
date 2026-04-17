@@ -62,16 +62,23 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
     let n = p.battle().warriors().len();
     let (mode_glyph, mode_style) = match p.mode() {
         Mode::Paused => ("⏸", Style::default().fg(Color::Yellow)),
-        Mode::Playing { rate_cps, .. } => {
-            let _ = rate_cps;
-            ("▶", Style::default().fg(Color::Green))
-        }
+        Mode::Playing { .. } => ("▶", Style::default().fg(Color::Green)),
     };
     let rate_str = p
         .mode()
         .rate()
         .map(|r| format!("{r:>5.0}×  "))
         .unwrap_or_else(|| "      ".to_string());
+
+    let (state_text, state_color) = if p.is_finished() {
+        ("finished  ", Color::Red)
+    } else {
+        match p.mode() {
+            Mode::Paused => ("paused    ", Color::Yellow),
+            Mode::Playing { .. } => ("playing   ", Color::Green),
+        }
+    };
+
     let text = Line::from(vec![
         Span::styled(mode_glyph, mode_style),
         Span::raw(" "),
@@ -84,10 +91,7 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
             format!("alive {alive}/{n}  "),
             Style::default().fg(Color::DarkGray),
         ),
-        Span::styled(
-            if p.is_finished() { "finished  " } else { "running  " },
-            Style::default().fg(if p.is_finished() { Color::Red } else { Color::Green }),
-        ),
+        Span::styled(state_text, Style::default().fg(state_color)),
         Span::styled("q quit", Style::default().fg(Color::DarkGray)),
     ]);
     frame.render_widget(Paragraph::new(text), area);
