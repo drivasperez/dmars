@@ -197,6 +197,20 @@ struct RunArgs {
     #[arg(short = 'd', long, default_value_t = 100, value_name = "N")]
     min_distance: i64,
 
+    /// Read-window limit (pmars `-R`). Operand reads fold through this
+    /// window around the program counter. Default = core size
+    /// (unrestricted).
+    #[arg(short = 'R', long = "read-limit", value_name = "N")]
+    read_limit: Option<i64>,
+
+    /// Write-window limit (pmars `-W`). Operand writes fold through
+    /// this window around the program counter. Default = core size
+    /// (unrestricted). Currently must equal `--read-limit` if both are
+    /// set — asymmetric limits require tracking per-operand read/
+    /// write-folded addresses separately (not yet ported).
+    #[arg(short = 'W', long = "write-limit", value_name = "N")]
+    write_limit: Option<i64>,
+
     /// Fix a warrior's start position (repeatable; first --position pins
     /// warrior 1, second pins warrior 2, etc.). Unspecified slots default
     /// to 0 for warrior 1 and `min_distance * id` for the rest.
@@ -238,6 +252,8 @@ enum OutputFormat {
 
 impl RunArgs {
     fn assemble_config(&self) -> Config {
+        let read_limit = self.read_limit.unwrap_or(self.core_size);
+        let write_limit = self.write_limit.unwrap_or(self.core_size);
         Config {
             core_size: self.core_size,
             max_length: self.max_length,
@@ -246,11 +262,25 @@ impl RunArgs {
             rounds: self.rounds,
             warriors: self.warriors.len() as i64,
             min_distance: self.min_distance,
-            read_limit: self.core_size,
-            write_limit: self.core_size,
+            read_limit,
+            write_limit,
             pspace_size: self.core_size / 16,
             icws88: self.icws88,
             ..Config::default()
+        }
+    }
+
+    /// Resolve the effective R/W fold window. We only support symmetric
+    /// limits; if the user sets them separately, require them to agree.
+    fn limit(&self) -> Result<i64, RunError> {
+        match (self.read_limit, self.write_limit) {
+            (None, None) => Ok(self.core_size),
+            (Some(r), None) => Ok(r),
+            (None, Some(w)) => Ok(w),
+            (Some(r), Some(w)) if r == w => Ok(r),
+            (Some(r), Some(w)) => Err(RunError::Config(format!(
+                "asymmetric --read-limit ({r}) and --write-limit ({w}) not supported yet; pass them equal"
+            ))),
         }
     }
 }
@@ -267,6 +297,13 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     }
     let core_size = args.core_size as u32;
     let cfg = args.assemble_config();
+    let limit_i64 = args.limit()?;
+    if limit_i64 <= 0 || limit_i64 > core_size as i64 {
+        return Err(RunError::Config(format!(
+            "read/write limit must be in (0, {core_size}]"
+        )));
+    }
+    let limit = limit_i64 as u32;
 
     let mut sources = Vec::with_capacity(args.warriors.len());
     for path in &args.warriors {
@@ -304,6 +341,7 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
             args.max_processes as u32,
             std::mem::take(&mut pspaces),
         );
+        battle.set_limit(limit);
         for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
             battle
                 .load(

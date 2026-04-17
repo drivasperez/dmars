@@ -64,9 +64,24 @@ impl std::fmt::Display for Tally {
 
 /// Run pmars in brief battle mode and return the tally.
 pub fn run_pmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally {
+    run_pmars_battle_with(rounds, position, warriors, None)
+}
+
+/// Variant of [`run_pmars_battle`] that optionally passes
+/// `-R <limit> -W <limit>` to exercise the R/W fold window.
+pub fn run_pmars_battle_with(
+    rounds: u32,
+    position: u32,
+    warriors: &[&Path],
+    limit: Option<u32>,
+) -> Tally {
     let mut cmd = Command::new(pmars_path());
     cmd.arg("-b").arg("-r").arg(rounds.to_string());
     cmd.arg("-F").arg(position.to_string());
+    if let Some(l) = limit {
+        cmd.arg("-R").arg(l.to_string());
+        cmd.arg("-W").arg(l.to_string());
+    }
     for w in warriors {
         cmd.arg(w);
     }
@@ -144,6 +159,15 @@ fn parse_pmars_tally(stdout: &str, n_warriors: usize) -> Option<Tally> {
 /// in a 2-warrior battle the `position` value seeds pmars's per-round
 /// rng, so warrior 1's position changes each round.
 pub fn run_dmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally {
+    run_dmars_battle_with(rounds, position, warriors, None)
+}
+
+pub fn run_dmars_battle_with(
+    rounds: u32,
+    position: u32,
+    warriors: &[&Path],
+    limit: Option<u32>,
+) -> Tally {
     use dmars::asm::assemble;
     use dmars::sim::{Battle, Outcome, PSpaceStore, rng};
 
@@ -195,6 +219,9 @@ pub fn run_dmars_battle(rounds: u32, position: u32, warriors: &[&Path]) -> Tally
             max_processes,
             std::mem::take(&mut pspaces),
         );
+        if let Some(l) = limit {
+            battle.set_limit(l);
+        }
         for (listing, pos) in listings.iter().zip(round_positions.iter()) {
             battle.load(None, listing, *pos, max_length).expect("load warrior");
         }

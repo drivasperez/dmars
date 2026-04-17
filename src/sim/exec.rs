@@ -58,7 +58,20 @@ impl Operand {
 
 /// Evaluate one operand, applying any pre-decrement / post-increment side
 /// effects to the *base* cell (the cell at `pc + value`).
-fn eval_operand(core: &mut Core, pc: u32, mode: Mode, value: u32, ir_a: u32, ir_b: u32) -> Operand {
+///
+/// `limit` is the read/write limit window (`-R`/`-W`). When equal to
+/// `cs`, the fold is a no-op and `fold()` collapses to plain `add_mod`.
+/// Smaller limits restrict the accessible range to `[pc - limit/2,
+/// pc + limit/2]` modulo core size (pmars's `foldr`/`foldw`, sim.c:221).
+fn eval_operand(
+    core: &mut Core,
+    pc: u32,
+    mode: Mode,
+    value: u32,
+    ir_a: u32,
+    ir_b: u32,
+    limit: u32,
+) -> Operand {
     let cs = core.size() as u32;
     match mode {
         // Immediate: the operand IS the instruction's own A/B fields, and
@@ -69,7 +82,7 @@ fn eval_operand(core: &mut Core, pc: u32, mode: Mode, value: u32, ir_a: u32, ir_
             b_field: ir_b,
         },
         Mode::Direct => {
-            let addr = add_mod(pc, value, cs);
+            let addr = fold(pc, value, cs, limit);
             let cell = core.get(addr);
             Operand {
                 addr,
@@ -83,7 +96,7 @@ fn eval_operand(core: &mut Core, pc: u32, mode: Mode, value: u32, ir_a: u32, ir_
         | Mode::AIndirect
         | Mode::APredecrement
         | Mode::APostincrement => {
-            let base_addr = add_mod(pc, value, cs);
+            let base_addr = fold(pc, value, cs, limit);
             let mut base = core.get(base_addr);
             let use_a_field = matches!(
                 mode,
@@ -103,7 +116,7 @@ fn eval_operand(core: &mut Core, pc: u32, mode: Mode, value: u32, ir_a: u32, ir_
                 core.set(base_addr, base);
             }
 
-            let addr = add_mod(base_addr, offset, cs);
+            let addr = fold(base_addr, offset, cs, limit);
             let final_cell = core.get(addr);
             let a_field = final_cell.a;
             let b_field = final_cell.b;
@@ -132,6 +145,30 @@ fn add_mod(a: u32, b: u32, cs: u32) -> u32 {
     if s >= cs { s - cs } else { s }
 }
 
+/// Fold `(pc + offset) mod cs` through a read/write limit window,
+/// matching pmars's `foldr`/`foldw` in sim.c:221. When `limit == cs`
+/// this is equivalent to `add_mod(pc, offset, cs)`, and the branch on
+/// that common case lets the fast path avoid the division.
+///
+/// Behaviour for `limit < cs`: the relative offset `(a - pc) mod cs`
+/// is first reduced mod `limit`, then re-signed so results in the
+/// upper half of `[0, limit)` become "negative" (wrapping back through
+/// the core). Final address = `(pc + relative) mod cs`.
+#[inline]
+fn fold(pc: u32, offset: u32, cs: u32, limit: u32) -> u32 {
+    if limit == cs {
+        return add_mod(pc, offset, cs);
+    }
+    // offset is already in [0, cs). Reduce mod limit.
+    let mut rel = offset % limit;
+    if rel > limit / 2 {
+        // Upper half of [0, limit) represents negative offsets; shift
+        // into the "negative" wrap by adding (cs - limit).
+        rel += cs - limit;
+    }
+    add_mod(pc, rel, cs)
+}
+
 #[inline]
 fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
     // Both operands are in [0, cs), so a + (cs - b) is in [0, 2*cs).
@@ -140,16 +177,22 @@ fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
 }
 
 /// Execute one cycle for the given warrior, consuming `pc`.
+///
+/// `limit` is the R/W-limit window (pmars `-R`/`-W`). Default = core
+/// size, which makes `fold()` a no-op and preserves the unrestricted
+/// addressing model. Smaller values restrict operand addresses to a
+/// `±limit/2` window around `pc` (sim.c:221).
 pub fn step(
     core: &mut Core,
     warrior: &mut Warrior,
     pspace: &mut PSpaceView<'_>,
     pc: u32,
+    limit: u32,
 ) -> StepOutcome {
     let cs = core.size() as u32;
     let ir = core.get(pc);
-    let a_op = eval_operand(core, pc, ir.a_mode(), ir.a, ir.a, ir.b);
-    let b_op = eval_operand(core, pc, ir.b_mode(), ir.b, ir.a, ir.b);
+    let a_op = eval_operand(core, pc, ir.a_mode(), ir.a, ir.a, ir.b, limit);
+    let b_op = eval_operand(core, pc, ir.b_mode(), ir.b, ir.a, ir.b, limit);
 
     let op = ir.op();
     let modifier = ir.modifier();
@@ -446,7 +489,8 @@ mod tests {
         for cycle in 0..max_cycles {
             let pc = warrior.pop().unwrap();
             let mut view = pspace.view_mut(0);
-            if step(core, warrior, &mut view, pc) == StepOutcome::Died && !warrior.is_alive() {
+            let cs = core.size() as u32;
+            if step(core, warrior, &mut view, pc, cs) == StepOutcome::Died && !warrior.is_alive() {
                 return cycle + 1;
             }
         }
@@ -457,7 +501,10 @@ mod tests {
     fn dat_dies_immediately() {
         let (mut core, mut warrior, mut pspace) = one_warrior("DAT.F #0, #0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        assert_eq!(step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc), StepOutcome::Died);
+        assert_eq!({
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        }, StepOutcome::Died);
         assert!(!warrior.is_alive());
     }
 
@@ -466,7 +513,10 @@ mod tests {
         let (mut core, mut warrior, mut pspace) = one_warrior("MOV.I $0, $1\nEND\n", 8);
         for cycle in 0..16 {
             let pc = warrior.pop().unwrap();
-            let outcome = step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
+            let outcome = {
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        };
             assert_eq!(outcome, StepOutcome::Continue, "cycle {cycle}");
             // After the move, the next cell should also be a MOV.
             let next_pc = (pc + 1) % 8;
@@ -481,7 +531,10 @@ mod tests {
         for _ in 0..5 {
             let pc = warrior.pop().unwrap();
             assert_eq!(pc, 0);
-            assert_eq!(step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc), StepOutcome::Continue);
+            assert_eq!({
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        }, StepOutcome::Continue);
         }
     }
 
@@ -491,7 +544,10 @@ mod tests {
         // Ordering matters because the FIFO determines what runs next.
         let (mut core, mut warrior, mut pspace) = one_warrior("SPL.B $0, $0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
+        {
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        };
         assert_eq!(warrior.processes(), 2);
         // Continuation pops first.
         assert_eq!(warrior.pop(), Some(1));
@@ -526,7 +582,10 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
+        {
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        };
         let target = core.get(1);
         assert_eq!(target.b, 15); // 10 + 5
         assert_eq!(target.a, 0); // unchanged
@@ -542,7 +601,10 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
+        {
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        };
         // 5 == core[pc+1].b == 0? No. So next pc = 1.
         assert_eq!(warrior.pop().unwrap(), 1);
 
@@ -554,9 +616,60 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
+        {
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        };
         // 5 == core[pc+2].b == 5? Yes, skip → next pc = 2.
         assert_eq!(warrior.pop().unwrap(), 2);
+    }
+
+    #[test]
+    fn fold_is_identity_when_limit_equals_core() {
+        // limit == cs → fold(pc, off, cs, cs) == add_mod(pc, off, cs).
+        for pc in [0u32, 1, 100, 7999] {
+            for off in [0u32, 1, 50, 7999] {
+                assert_eq!(
+                    super::fold(pc, off, 8000, 8000),
+                    super::add_mod(pc, off, 8000),
+                    "pc={pc} off={off}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fold_restricts_offsets_to_limit_window() {
+        // pc=1000, cs=8000, limit=500: relative offsets are reduced
+        // mod 500, then upper-half-of-500 treated as negative (wraps
+        // through core).
+        let cs = 8000;
+        let limit = 500;
+        // offset=200: relative=200, <=250 so stays positive → pc + 200 = 1200.
+        assert_eq!(super::fold(1000, 200, cs, limit), 1200);
+        // offset=300: relative=300, >250 so negative → pc + 300 + (cs -
+        // limit) = 1000 + 300 + 7500 = 8800 mod cs = 800.
+        assert_eq!(super::fold(1000, 300, cs, limit), 800);
+        // offset=500: relative=0 (500 % 500) → pc + 0 = 1000.
+        assert_eq!(super::fold(1000, 500, cs, limit), 1000);
+        // offset=700: relative=200, positive → pc + 200 = 1200.
+        assert_eq!(super::fold(1000, 700, cs, limit), 1200);
+    }
+
+    #[test]
+    fn fold_folds_negative_wraparound_offsets() {
+        // offset represented as cs-N means "N behind pc". With
+        // limit=500 pc=1000, an offset of cs-100=7900 has
+        // relative=7900 % 500=400; 400 > 250 so shift by (cs-limit)=
+        // 7500 → pc + 7900 - 500 + cs = 1000 + 7400 + ... let me trust
+        // the algorithm: (7900 + 7500) mod 8000 = 15400 mod 8000 =
+        // 7400. Wait, that doesn't seem right semantically.
+        //
+        // Actually: relative = 7900 % 500 = 400 (> 250, becomes
+        // "negative"); rel = 400 + cs - limit = 400 + 7500 = 7900.
+        // Final: (pc + 7900) mod cs = 900. So offset cs-100 folds to
+        // pc - 100 = 900. ✓
+        assert_eq!(super::fold(1000, 7900, 8000, 500), 900);
     }
 
     #[test]
@@ -570,7 +683,10 @@ mod tests {
         ";
         let (mut core, mut warrior, mut pspace) = one_warrior(source, 8000);
         let pc = warrior.pop().unwrap();
-        step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc);
+        {
+            let cs = core.size() as u32;
+            step(&mut core, &mut warrior, &mut pspace.view_mut(0), pc, cs)
+        };
         // base cell at pc+2 had b=5, predec to 4, then MOV writes the
         // instruction to pc+2+4 = pc+6.
         assert_eq!(core.get(2).b, 4);

@@ -35,6 +35,9 @@ pub struct Battle {
     pspaces: PSpaceStore,
     max_cycles: u64,
     max_processes: u32,
+    /// R/W address-fold window (pmars `-R`/`-W`). Defaults to
+    /// `core_size` (no restriction). See `exec::fold`.
+    limit: u32,
 }
 
 impl Battle {
@@ -64,7 +67,23 @@ impl Battle {
             pspaces,
             max_cycles,
             max_processes,
+            limit: core_size as u32,
         }
+    }
+
+    /// Override the R/W limit (pmars `-R`/`-W`). Must be in `(0,
+    /// core_size]`; defaults to `core_size`. We only support the
+    /// symmetric case — pmars lets `-R` and `-W` differ but the extra
+    /// machinery to track read- and write-folded addresses per
+    /// operand isn't worth it until we see a warrior that needs it.
+    pub fn set_limit(&mut self, limit: u32) {
+        let cs = self.core.size() as u32;
+        assert!(limit > 0 && limit <= cs, "limit must be in (0, core_size]");
+        self.limit = limit;
+    }
+
+    pub fn limit(&self) -> u32 {
+        self.limit
     }
 
     pub fn core(&self) -> &Core {
@@ -112,7 +131,7 @@ impl Battle {
         }
         let pc = self.warriors[wid].pop().unwrap();
         let mut view = self.pspaces.view_mut(wid);
-        let outcome = step(&mut self.core, &mut self.warriors[wid], &mut view, pc);
+        let outcome = step(&mut self.core, &mut self.warriors[wid], &mut view, pc, self.limit);
         Some((pc, outcome, self.warriors[wid].processes()))
     }
 
@@ -168,7 +187,7 @@ impl Battle {
                 }
                 let pc = self.warriors[wid].pop().expect("alive warrior has a PC");
                 let mut view = self.pspaces.view_mut(wid);
-                step(&mut self.core, &mut self.warriors[wid], &mut view, pc);
+                step(&mut self.core, &mut self.warriors[wid], &mut view, pc, self.limit);
 
                 if !self.warriors[wid].is_alive() {
                     alive_count -= 1;
