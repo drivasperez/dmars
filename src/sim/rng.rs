@@ -41,8 +41,22 @@ pub fn positions_for_2warrior_battle(
     core_size: u32,
     separation: u32,
 ) -> Vec<u32> {
+    let seed = f_value - (separation as i32);
+    positions_for_2warrior_from_seed(seed, rounds, core_size, separation)
+}
+
+/// Same as [`positions_for_2warrior_battle`] but takes the already-
+/// adjusted seed directly (pmars's `seed` variable post `SWITCH_Fnum
+/// - separation` or `rng(checksum_warriors())`). Use this from the
+/// `-f` / checksum-seed code path — the `- separation` subtraction
+/// only happens for `-F <n>` seeding.
+pub fn positions_for_2warrior_from_seed(
+    mut seed: i32,
+    rounds: u32,
+    core_size: u32,
+    separation: u32,
+) -> Vec<u32> {
     let positions_range = (core_size as i32) + 1 - 2 * (separation as i32);
-    let mut seed = f_value - (separation as i32);
     let mut out = Vec::with_capacity(rounds as usize);
     for _ in 0..rounds {
         let pos = (separation as i32) + seed.rem_euclid(positions_range);

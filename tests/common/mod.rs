@@ -93,6 +93,93 @@ pub fn run_pmars_battle_with(
     })
 }
 
+/// Run pmars with `-f` (checksum-seeded positioning) in brief mode.
+pub fn run_pmars_battle_checksum_seed(rounds: u32, warriors: &[&Path]) -> Tally {
+    let mut cmd = Command::new(pmars_path());
+    cmd.arg("-b").arg("-r").arg(rounds.to_string()).arg("-f");
+    for w in warriors {
+        cmd.arg(w);
+    }
+    let output = cmd.output().expect("pmars invocation failed");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_pmars_tally(&stdout, warriors.len()).unwrap_or_else(|| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        panic!("could not parse pmars output:\nstdout: {stdout}\nstderr: {stderr}");
+    })
+}
+
+/// dmars counterpart of [`run_pmars_battle_checksum_seed`]: drive the
+/// in-process simulator with `seed = rng(checksum_warriors(listings))`
+/// rather than an `-F`-derived seed.
+pub fn run_dmars_battle_checksum_seed(rounds: u32, warriors: &[&Path]) -> Tally {
+    use dmars::asm::assemble;
+    use dmars::sim::{Battle, Outcome, PSpaceStore, rng, seed as seed_mod};
+
+    let core_size = 8000u32;
+    let max_cycles = 80000u64;
+    let max_processes = 8000u32;
+    let max_length = 100usize;
+    let separation = 100u32;
+    let pspace_size = (core_size as usize / 16).max(1);
+
+    let listings: Vec<dmars::asm::listing::ListingOutput> = warriors
+        .iter()
+        .map(|p| {
+            let src = std::fs::read_to_string(p).expect("read warrior");
+            assemble(&src).expect("assemble warrior")
+        })
+        .collect();
+
+    let refs: Vec<&dmars::asm::listing::ListingOutput> = listings.iter().collect();
+    let checksum =
+        seed_mod::checksum_warriors(&refs, core_size).expect("checksum warriors");
+    let initial_seed = seed_mod::seed_from_checksum(checksum);
+
+    let per_round_positions: Vec<Vec<u32>> = if warriors.len() == 2 {
+        rng::positions_for_2warrior_from_seed(initial_seed, rounds, core_size, separation)
+            .into_iter()
+            .map(|p| vec![0, p])
+            .collect()
+    } else {
+        let mut seed = initial_seed;
+        let mut v = Vec::with_capacity(rounds as usize);
+        for _ in 0..rounds {
+            let (pos, new_seed) = rng::positions_for_nwarrior_battle(
+                seed,
+                warriors.len(),
+                core_size,
+                separation,
+            );
+            v.push(pos);
+            seed = new_seed;
+        }
+        v
+    };
+
+    let mut wins = vec![0u32; warriors.len()];
+    let mut ties = 0u32;
+    let mut pspaces = PSpaceStore::new(pspace_size, core_size);
+    for (round_idx, round_positions) in per_round_positions.iter().enumerate() {
+        let mut battle = Battle::with_pspaces(
+            core_size as usize,
+            max_cycles,
+            max_processes,
+            std::mem::take(&mut pspaces),
+        );
+        for (listing, pos) in listings.iter().zip(round_positions.iter()) {
+            battle.load(None, listing, *pos, max_length).expect("load warrior");
+        }
+        let starter = round_idx % warriors.len();
+        match battle.run_from(starter).outcome {
+            Outcome::Winner(w) => wins[w] += 1,
+            Outcome::Tie | Outcome::AllDead => ties += 1,
+            Outcome::NoWarriors => unreachable!(),
+        }
+        pspaces = battle.into_pspaces();
+    }
+    Tally { wins, ties }
+}
+
 fn parse_pmars_tally(stdout: &str, n_warriors: usize) -> Option<Tally> {
     // 2-warrior output: single `Results: W1 W2 ties` line (str_eng.c's
     // `resultsWLT` = "Results: %d %d %d\n").

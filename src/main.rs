@@ -217,10 +217,11 @@ struct RunArgs {
     #[arg(long = "position", value_name = "ADDR")]
     positions: Vec<i64>,
 
-    /// RNG seed (currently only used to make unfixed positions
-    /// deterministic; pmars-RNG parity is a separate milestone).
-    #[arg(long, value_name = "N")]
-    seed: Option<u64>,
+    /// Seed the positioning RNG from a deterministic checksum of the
+    /// assembled warrior bytes (pmars `-f`). Mutually exclusive with
+    /// `--position`; at least one of the two is required.
+    #[arg(short = 'f', long = "checksum-seed", conflicts_with = "positions")]
+    checksum_seed: bool,
 
     /// Output format.
     #[arg(short = 'o', long, value_enum, default_value_t = OutputFormat::Tally, value_name = "FMT")]
@@ -320,6 +321,7 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
         core_size,
         args.min_distance,
         &args.positions,
+        args.checksum_seed,
         args.rounds as u32,
     )?;
 
@@ -399,18 +401,23 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
 /// X` invocation diff bit-for-bit against `pmars -b -r N -F X`.
 ///
 /// For 1 warrior, position is always 0. For 3+ warriors, uses pmars's
-/// `posit()`/`npos()` per round, seeded from the first `--position` (or
-/// `min_distance` if unset) to match `pmars -F <value>` behaviour.
+/// `posit()`/`npos()` per round.
+///
+/// Seed source mirrors sim.c:321: with `--position`, the first
+/// override is `SWITCH_Fnum` and the initial seed is `f_value -
+/// separation`. With `--checksum-seed` (pmars `-f`), the seed is
+/// `rng(checksum_warriors(listings))` — no `- separation` adjustment.
 /// If enough overrides are supplied to pin *every* warrior, they take
-/// precedence and the RNG path is skipped.
+/// precedence and the RNG path is skipped entirely.
 fn resolve_positions(
     sources: &[(PathBuf, ListingOutput)],
     core_size: u32,
     min_distance: i64,
     overrides: &[i64],
+    checksum_seed: bool,
     rounds: u32,
 ) -> Result<Vec<Vec<u32>>, RunError> {
-    use dmars::sim::rng;
+    use dmars::sim::{rng, seed as seed_mod};
     let n = sources.len();
     if sources.is_empty() {
         return Err(RunError::Config("no warriors loaded".into()));
@@ -424,27 +431,37 @@ fn resolve_positions(
         return Ok((0..rounds).map(|_| fixed.clone()).collect());
     }
 
-    if n == 2 {
-        let f_value = overrides.first().copied().unwrap_or(min_distance);
-        let positions = rng::positions_for_2warrior_battle(
-            f_value as i32,
-            rounds,
-            core_size,
-            min_distance.max(1) as u32,
-        );
-        return Ok(positions.into_iter().map(|p| vec![0, p]).collect());
-    }
-
     if n == 1 {
         return Ok((0..rounds).map(|_| vec![0u32]).collect());
     }
 
-    // 3+ warriors, RNG path. pmars seed is `SWITCH_Fnum - separation`
-    // (sim.c:321); thread it across rounds so posit()'s per-round
-    // advancement matches pmars exactly.
-    let f_value = overrides.first().copied().unwrap_or(min_distance);
     let separation = min_distance.max(1) as u32;
-    let mut seed = (f_value as i32).wrapping_sub(separation as i32);
+
+    // Compute the initial positioning seed. `-f` and `-F` are the two
+    // deterministic seed paths pmars supports (sim.c:321).
+    let initial_seed: i32 = if checksum_seed {
+        let listings: Vec<&ListingOutput> = sources.iter().map(|(_, l)| l).collect();
+        let checksum = seed_mod::checksum_warriors(&listings, core_size)
+            .map_err(|e| RunError::Config(format!("checksum_warriors: {e}")))?;
+        seed_mod::seed_from_checksum(checksum)
+    } else {
+        let f_value = overrides.first().copied().unwrap_or(min_distance);
+        (f_value as i32).wrapping_sub(separation as i32)
+    };
+
+    if n == 2 {
+        let positions = rng::positions_for_2warrior_from_seed(
+            initial_seed,
+            rounds,
+            core_size,
+            separation,
+        );
+        return Ok(positions.into_iter().map(|p| vec![0, p]).collect());
+    }
+
+    // 3+ warriors: thread seed across rounds so per-round posit()/
+    // npos() advancement matches pmars exactly.
+    let mut seed = initial_seed;
     let mut per_round = Vec::with_capacity(rounds as usize);
     for _ in 0..rounds {
         let (positions, new_seed) =
