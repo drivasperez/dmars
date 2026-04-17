@@ -77,6 +77,13 @@ struct AssembleArgs {
     /// Number of warriors — exposed as the predefined `WARRIORS` constant.
     #[arg(short = 'w', long, default_value_t = 2, value_name = "N")]
     warriors: i64,
+
+    /// Enforce ICWS'88 restrictions (pmars `-8`): banned opcodes
+    /// (MUL/DIV/MOD/SEQ/SNE/NOP/LDP/STP), banned modes (`*`, `{`, `}`,
+    /// `>`), no explicit modifiers, no ORG/PIN, per-opcode operand-
+    /// mode rules.
+    #[arg(short = '8', long = "icws88")]
+    icws88: bool,
 }
 
 impl AssembleArgs {
@@ -91,6 +98,7 @@ impl AssembleArgs {
             read_limit: self.core_size,
             write_limit: self.core_size,
             pspace_size: self.core_size / 16,
+            icws88: self.icws88,
             ..Config::default()
         }
     }
@@ -211,6 +219,11 @@ struct RunArgs {
     /// Suppress per-round lines.
     #[arg(short = 'q', long)]
     quiet: bool,
+
+    /// Assemble warriors in ICWS'88 mode (pmars `-8`). Rejects '94-only
+    /// opcodes, modes, modifiers, ORG, and PIN.
+    #[arg(short = '8', long = "icws88")]
+    icws88: bool,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
@@ -236,6 +249,7 @@ impl RunArgs {
             read_limit: self.core_size,
             write_limit: self.core_size,
             pspace_size: self.core_size / 16,
+            icws88: self.icws88,
             ..Config::default()
         }
     }

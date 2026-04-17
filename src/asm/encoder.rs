@@ -37,6 +37,12 @@ pub struct Config {
     pub read_limit: i64,
     pub write_limit: i64,
     pub pspace_size: i64,
+    /// Enforce ICWS'88 restrictions (pmars `-8`). Purely a parse-time
+    /// tightening: banned opcodes, banned addressing modes, no
+    /// explicit instruction modifiers, no ORG/PIN, plus per-opcode
+    /// operand-mode rules. Since the '94 defaults our encoder picks
+    /// match '88 semantics, the simulator needs no changes.
+    pub icws88: bool,
 }
 
 impl Default for Config {
@@ -57,6 +63,7 @@ impl Default for Config {
             read_limit: core_size,
             write_limit: core_size,
             pspace_size: core_size / 16,
+            icws88: false,
         }
     }
 }
@@ -92,6 +99,11 @@ pub enum EncodeError {
     MissingOpcode(String),
     #[error("evaluating expression '{expr}': {source}")]
     Expression { expr: String, source: EvalError },
+    /// ICWS'88 mode rejected the construct. Mirrors pmars `M88ERR`
+    /// (unsupported '94 feature) and `F88ERR` (legal '94 opcode with
+    /// operand modes not valid in '88).
+    #[error("ICWS'88 mode: {0}")]
+    Icws88(String),
 }
 
 pub fn encode(program: &ExpandedProgram, config: Config) -> Result<ListingOutput, EncodeError> {
@@ -134,6 +146,13 @@ fn emit_listing(
                 address += 1;
             }
             ExpandedContent::Org { expr } => {
+                if config.icws88 {
+                    // asm.c:1481 — ORG is rejected in '88; entry points
+                    // come only from `END`.
+                    return Err(EncodeError::Icws88(
+                        "ORG directive not allowed in ICWS'88 (use END for entry point)".into(),
+                    ));
+                }
                 let value = eval_absolute(expr, symbols, config)?;
                 listing.org = Some(OrgTarget::Numeric(value));
             }
@@ -147,6 +166,12 @@ fn emit_listing(
                 break;
             }
             ExpandedContent::Pin { expr } => {
+                if config.icws88 {
+                    // asm.c:1481 — PIN is a PSPACE extension, '94-only.
+                    return Err(EncodeError::Icws88(
+                        "PIN directive not allowed in ICWS'88".into(),
+                    ));
+                }
                 // pmars stores PIN as `pSpaceIDNumber` without modular
                 // wrap (asm.c:1488 comment "not an address, no wrap"),
                 // so evaluate raw rather than via eval_absolute.
@@ -187,6 +212,19 @@ fn encode_instruction(
         fill_single_operand(&mut parsed);
     }
 
+    // ICWS'88 gating: reject anything pmars's `-8` would reject. Run
+    // against the pre-default-modifier form so an explicit `.F` is a
+    // violation while a missing modifier (which we'll default below)
+    // is legal.
+    if config.icws88 {
+        validate_icws88_instruction(
+            &parsed.opcode,
+            parsed.a_mode,
+            parsed.b_mode,
+            parsed.modifier.is_some(),
+        )?;
+    }
+
     let a_value = eval_relative(&parsed.a_expr, symbols, address, config)?;
     let b_value = eval_relative(&parsed.b_expr, symbols, address, config)?;
 
@@ -204,6 +242,76 @@ fn encode_instruction(
         b_mode: parsed.b_mode,
         b_value,
     })
+}
+
+/// Enforce pmars's `-8` rules on a parsed instruction. Centralises
+/// every `SWITCH_8` check from `asm.c`: banned opcodes (M88ERR),
+/// banned addressing modes (`* { } >`), illegal explicit modifiers,
+/// and per-opcode operand-mode rules (F88ERR).
+fn validate_icws88_instruction(
+    opcode: &str,
+    a_mode: char,
+    b_mode: char,
+    has_explicit_modifier: bool,
+) -> Result<(), EncodeError> {
+    let op = opcode.to_ascii_uppercase();
+
+    // No explicit modifiers in '88 — defaults only.
+    if has_explicit_modifier {
+        return Err(EncodeError::Icws88(format!(
+            "'.{{modifier}}' not allowed in ICWS'88 (opcode: {op})"
+        )));
+    }
+
+    // '94-only addressing modes: indirect A-mode (`*`), B-decrement
+    // (`{`), B-increment (`}`), A-postincrement (`>` — asm.c groups
+    // postinc with these rather than with predec).
+    for &m in &[a_mode, b_mode] {
+        if matches!(m, '*' | '{' | '}' | '>') {
+            return Err(EncodeError::Icws88(format!(
+                "addressing mode '{m}' not allowed in ICWS'88 (opcode: {op})"
+            )));
+        }
+    }
+
+    match op.as_str() {
+        // Opcodes added after '88.
+        "MUL" | "DIV" | "MOD" | "SEQ" | "SNE" | "NOP" | "LDP" | "STP" => {
+            Err(EncodeError::Icws88(format!("opcode '{op}' not in ICWS'88")))
+        }
+        "DAT" => {
+            // asm.c:1326 — DAT operands must both be `#` or `<`.
+            if !matches!(a_mode, '#' | '<') || !matches!(b_mode, '#' | '<') {
+                Err(EncodeError::Icws88(
+                    "DAT operands must be '#' or '<' in ICWS'88".into(),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        "MOV" | "ADD" | "SUB" | "CMP" => {
+            // asm.c:1333 — B-operand cannot be immediate.
+            if b_mode == '#' {
+                Err(EncodeError::Icws88(format!(
+                    "{op} B-operand may not be '#' in ICWS'88"
+                )))
+            } else {
+                Ok(())
+            }
+        }
+        "JMP" | "JMZ" | "JMN" | "DJN" | "SPL" => {
+            // asm.c:1342 — A-operand cannot be immediate.
+            if a_mode == '#' {
+                Err(EncodeError::Icws88(format!(
+                    "{op} A-operand may not be '#' in ICWS'88"
+                )))
+            } else {
+                Ok(())
+            }
+        }
+        // Unknown opcode — let the rest of the encoder deal with it.
+        _ => Ok(()),
+    }
 }
 
 /// Default second operand when source only supplies one. pmars's rules:
@@ -445,13 +553,33 @@ mod tests {
     };
 
     fn assemble(source: &str) -> Result<ListingOutput, Box<dyn std::error::Error>> {
+        assemble_cfg(source, Config::default())
+    }
+
+    fn assemble_cfg(
+        source: &str,
+        config: Config,
+    ) -> Result<ListingOutput, Box<dyn std::error::Error>> {
         let mut lexer = Lexer::new(source);
         lexer.lex_to_end()?;
         let tokens = lexer.tokens();
         let normalized = NormalizedWarriorFile::from_tokens(tokens.clone())?;
         let blocks = build_blocks(&tokens, normalized.lines(), source)?;
         let program = expander::expand(source, &blocks, &tokens, normalized.lines())?;
-        Ok(encode(&program, Config::default())?)
+        Ok(encode(&program, config)?)
+    }
+
+    fn icws88_cfg() -> Config {
+        Config { icws88: true, ..Config::default() }
+    }
+
+    fn expect_icws88_error(source: &str, needle: &str) {
+        let err = assemble_cfg(source, icws88_cfg()).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains(needle),
+            "expected error containing {needle:?}, got {msg:?}"
+        );
     }
 
     #[test]
@@ -527,5 +655,120 @@ mod tests {
         // doesn't wrap. Values outside CORESIZE must stay intact.
         let out = assemble("pin 20000\nmov 0, 1\n").unwrap();
         assert_eq!(out.pin, Some(20000));
+    }
+
+    // --- ICWS'88 validator (pmars -8) ---
+
+    #[test]
+    fn icws88_accepts_classic_dwarf() {
+        // Canonical ICWS'88 dwarf: no modifiers, no '94-only modes, all
+        // opcodes in the '88 core set, no banned operand-mode
+        // combinations.
+        let src = "\
+            add #4, 3\n\
+            mov 2, @2\n\
+            jmp -2\n\
+            dat #0, #0\n\
+            end\n";
+        let out = assemble_cfg(src, icws88_cfg()).unwrap();
+        assert_eq!(out.instructions.len(), 4);
+        // '94 defaults happen to match '88 semantics for these.
+        assert_eq!(out.instructions[0].opcode, "ADD");
+        assert_eq!(out.instructions[0].modifier, "AB"); // ADD #, direct → AB
+        assert_eq!(out.instructions[1].modifier, "I"); // MOV direct, direct → I
+    }
+
+    #[test]
+    fn icws88_identical_to_default_when_warrior_is_legal() {
+        // An '88-legal warrior must produce byte-identical `ListingOutput`
+        // whether the config has `icws88 = true` or `false` — the flag
+        // is a parse-time tightening, not a behaviour switch.
+        let src = "\
+            add #4, 3\n\
+            mov 2, @2\n\
+            jmp -2\n\
+            dat #0, #0\n\
+            end\n";
+        let with_flag = assemble_cfg(src, icws88_cfg()).unwrap();
+        let without_flag = assemble_cfg(src, Config::default()).unwrap();
+        assert_eq!(with_flag, without_flag);
+    }
+
+    #[test]
+    fn icws88_rejects_94_only_opcodes() {
+        for (op, needle) in [
+            ("mul 1, 2", "MUL"),
+            ("div 1, 2", "DIV"),
+            ("mod 1, 2", "MOD"),
+            ("seq 1, 2", "SEQ"),
+            ("sne 1, 2", "SNE"),
+            ("nop", "NOP"),
+            ("ldp 0, 1", "LDP"),
+            ("stp 0, 1", "STP"),
+        ] {
+            let src = format!("{op}\nend\n");
+            expect_icws88_error(&src, needle);
+        }
+    }
+
+    #[test]
+    fn icws88_rejects_explicit_modifier() {
+        expect_icws88_error("mov.i 1, 2\nend\n", "modifier");
+    }
+
+    #[test]
+    fn icws88_rejects_94_only_addressing_modes() {
+        for (src, needle) in [
+            ("mov *1, 2\nend\n", "'*'"),
+            ("mov 1, {2\nend\n", "'{'"),
+            ("mov 1, }2\nend\n", "'}'"),
+            ("mov >1, 2\nend\n", "'>'"),
+        ] {
+            expect_icws88_error(src, needle);
+        }
+    }
+
+    #[test]
+    fn icws88_dat_must_have_immediate_or_predec_operands() {
+        // Both operands must be '#' or '<'.
+        expect_icws88_error("dat 1, 2\nend\n", "DAT");
+        expect_icws88_error("dat #1, 2\nend\n", "DAT");
+        // predecrement '<' is legal.
+        assemble_cfg("dat <1, <2\nend\n", icws88_cfg()).unwrap();
+    }
+
+    #[test]
+    fn icws88_mov_rejects_immediate_b_operand() {
+        expect_icws88_error("mov 1, #2\nend\n", "B-operand");
+    }
+
+    #[test]
+    fn icws88_jmp_rejects_immediate_a_operand() {
+        for op in ["jmp", "jmz", "jmn", "djn", "spl"] {
+            let src = format!("{op} #1, 2\nend\n");
+            expect_icws88_error(&src, "A-operand");
+        }
+    }
+
+    #[test]
+    fn icws88_rejects_org_directive() {
+        expect_icws88_error("org start\nstart mov 1, 2\nend\n", "ORG");
+    }
+
+    #[test]
+    fn icws88_rejects_pin_directive() {
+        expect_icws88_error("pin 42\nmov 1, 2\nend\n", "PIN");
+    }
+
+    #[test]
+    fn icws88_accepts_end_with_entry_point() {
+        // `END start` is the '88-approved way to set the entry point,
+        // and must still work under -8.
+        let out = assemble_cfg(
+            "start mov 1, 2\njmp start\nend start\n",
+            icws88_cfg(),
+        )
+        .unwrap();
+        assert_eq!(out.org, Some(OrgTarget::Numeric(0)));
     }
 }

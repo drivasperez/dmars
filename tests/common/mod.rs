@@ -225,6 +225,35 @@ pub fn run_pmars_listing(warrior_path: &Path) -> String {
     combined
 }
 
+/// Run pmars in ICWS'88 assembly-only mode (`-A -8`) and return the
+/// combined stdout+stderr.
+pub fn run_pmars_listing_icws88(warrior_path: &Path) -> String {
+    let output = Command::new(pmars_path())
+        .arg("-A")
+        .arg("-8")
+        .arg(warrior_path)
+        .output()
+        .expect("pmars invocation failed");
+    let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+    combined.push_str(&String::from_utf8_lossy(&output.stderr));
+    combined
+}
+
+/// Exit status + combined output from `pmars -A -8 <warrior>`. Used to
+/// verify that warriors which violate '88 rules are rejected on both
+/// sides.
+pub fn run_pmars_listing_icws88_status(warrior_path: &Path) -> (bool, String) {
+    let output = Command::new(pmars_path())
+        .arg("-A")
+        .arg("-8")
+        .arg(warrior_path)
+        .output()
+        .expect("pmars invocation failed");
+    let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+    combined.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.success(), combined)
+}
+
 pub use dmars::asm::listing::{Instruction, ListingOutput, OrgTarget};
 
 /// Parse a pmars `-r 0` listing into a `ListingOutput`. Unknown lines are
@@ -351,27 +380,38 @@ fn parse_instruction_line(line: &str) -> Option<Instruction> {
     };
 
     let rest = after_label.trim_start();
-    // Opcode (up to next '.')
-    let (opcode, after_opcode) = rest.split_once('.')?;
-    let opcode = opcode.trim().to_string();
+    // Opcode: leading alpha run. Under '94 output, followed by `.`;
+    // under pmars `-A -8`, `disasm.c` uses `' '` instead of `'.'` and
+    // two blank chars in place of the modifier, so we treat both as
+    // separators and leave the modifier empty in the '88 case.
+    let opcode_end = rest
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_alphabetic())
+        .map(|(i, _)| i)?;
+    let opcode = rest[..opcode_end].trim().to_string();
     if opcode.is_empty() || !opcode.chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
     }
-
-    // Modifier: up to 2 uppercase letters, then whitespace
-    let mut mod_end = 0;
-    for (i, c) in after_opcode.char_indices() {
-        if c.is_ascii_alphabetic() {
-            mod_end = i + c.len_utf8();
-        } else {
-            break;
+    let sep = rest.as_bytes().get(opcode_end).copied();
+    let after_opcode = &rest[opcode_end + 1..];
+    let (modifier, after_mod) = if sep == Some(b'.') {
+        // '94 format: up to 2 alpha chars then whitespace.
+        let mut mod_end = 0;
+        for (i, c) in after_opcode.char_indices() {
+            if c.is_ascii_alphabetic() {
+                mod_end = i + c.len_utf8();
+            } else {
+                break;
+            }
         }
-    }
-    if mod_end == 0 {
-        return None;
-    }
-    let modifier = after_opcode[..mod_end].to_string();
-    let after_mod = after_opcode[mod_end..].trim_start();
+        if mod_end == 0 {
+            return None;
+        }
+        (after_opcode[..mod_end].to_string(), after_opcode[mod_end..].trim_start())
+    } else {
+        // '88 format: no modifier section.
+        (String::new(), after_opcode.trim_start())
+    };
 
     // A-field
     let (a_mode, a_rest) = split_mode_symbol(after_mod)?;
