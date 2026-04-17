@@ -4,8 +4,6 @@
 //! keystrokes to `Player` methods via actions defined in `super::input`
 //! (added in M4.1).
 
-use crate::sim::Cell;
-
 use super::input::Action;
 use super::player::Player;
 
@@ -35,9 +33,6 @@ pub struct App {
     /// change. Combined with `player.current_tick()` this feeds the
     /// recency ramp in `theme::Age`.
     last_touched: Vec<u64>,
-    /// Core snapshot from the previous frame — diffed against the
-    /// current core in `refresh` to find newly-written cells.
-    last_frame_core: Vec<Cell>,
     /// Tracks the player's `current_tick` at the end of the previous
     /// `refresh`. If it decreases (user seeked back) we reset the
     /// recency state so stale "freshness" doesn't linger.
@@ -58,13 +53,11 @@ impl App {
                 owners[addr] = wid8;
             }
         }
-        let last_frame_core = player.battle().core().cells().to_vec();
         Self {
             player,
             should_quit: false,
             owners,
             last_touched: vec![0; core_size],
-            last_frame_core,
             last_refresh_tick: 0,
             rate_index: DEFAULT_RATE_INDEX,
         }
@@ -130,34 +123,34 @@ impl App {
     }
 
     /// Called once per frame by the event loop (and explicitly by
-    /// tests). Diffs the core, updates per-cell recency/owner, and
-    /// resets state if the user has seeked backwards since the last
-    /// call.
+    /// tests). Drains the player's per-step event buffer and, for
+    /// each recorded write, stamps owner + recency against the
+    /// executing warrior. On seek-back the player clears its own
+    /// buffer so we just reset recency here.
     pub fn refresh(&mut self) {
         let now = self.player.current_tick();
-        let core = self.player.battle().core();
-        let cells = core.cells();
 
         // Seek-back detection. Resetting wipes the recency ramp
         // rather than showing stale "future" activity on cells that
         // won't actually be touched again until we play forward.
         if now < self.last_refresh_tick {
             self.last_touched.fill(0);
-            self.last_frame_core.copy_from_slice(cells);
             self.last_refresh_tick = now;
+            // Pending events were cleared in Player::seek; nothing
+            // more to do.
+            let _ = self.player.drain_step_events();
             return;
         }
 
-        // For cells that changed since the last frame, stamp the
-        // current tick. Owners stay at their load-time assignment
-        // in M3.2 — showing dynamic ownership under high-rate play
-        // needs a step-level write log from the Player; deferred.
-        for (i, (cur, last)) in cells.iter().zip(self.last_frame_core.iter()).enumerate() {
-            if cur != last {
-                self.last_touched[i] = now;
+        for event in self.player.drain_step_events() {
+            for addr in event.writes {
+                let i = addr as usize;
+                if i < self.owners.len() {
+                    self.owners[i] = event.wid;
+                    self.last_touched[i] = event.tick;
+                }
             }
         }
-        self.last_frame_core.copy_from_slice(cells);
         self.last_refresh_tick = now;
     }
 }

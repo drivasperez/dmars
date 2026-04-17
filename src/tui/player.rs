@@ -26,9 +26,21 @@
 
 use std::time::Duration;
 
-use crate::sim::Battle;
+use crate::sim::{Battle, Cell};
 
 use super::recording::{Recording, Snapshot};
+
+/// A compact record of one warrior's step: who ran, at what tick,
+/// and which core addresses changed as a result. The App drains these
+/// every frame to attribute ownership/recency to the correct writer.
+/// Intentionally excludes the actual cell values (the renderer only
+/// cares about *which* cells moved, not what into).
+#[derive(Debug, Clone)]
+pub struct StepEvent {
+    pub tick: u64,
+    pub wid: u8,
+    pub writes: Vec<u32>,
+}
 
 /// Simulator + history + play-state. See module docs.
 #[derive(Debug)]
@@ -56,6 +68,18 @@ pub struct Player {
     /// n≥2 battle, or the sole warrior died in an n=1 battle).
     /// `step_forward` is a no-op while set.
     finished: bool,
+    /// The warrior that executed in the most recent `step_one`.
+    /// `None` before the first step and after a seek-back that lands
+    /// at tick 0.
+    last_step_wid: Option<u8>,
+    /// Pending step events, drained by the renderer each frame.
+    /// Populated by `step_one`; cleared by `seek`/`restart` because
+    /// those invalidate attribution for the old timeline.
+    pending_events: Vec<StepEvent>,
+    /// Scratch buffer used by `step_one` to snapshot the core
+    /// before executing so we can diff out which cells changed.
+    /// Allocated once, reused every step.
+    step_diff_scratch: Vec<Cell>,
 }
 
 /// Player mode. `Playing` carries the desired rate in cycles per
@@ -103,6 +127,7 @@ impl Player {
         let mut recording = Recording::new(ring_capacity);
         recording.push(Snapshot { tick: 0, battle: battle.clone() });
         let finished = Self::battle_finished(&battle);
+        let core_size = battle.core().size();
         Self {
             initial,
             battle,
@@ -114,7 +139,21 @@ impl Player {
             next_wid: 0,
             starter,
             finished,
+            last_step_wid: None,
+            pending_events: Vec::new(),
+            step_diff_scratch: vec![Cell::INITIAL; core_size],
         }
+    }
+
+    pub fn last_step_wid(&self) -> Option<u8> {
+        self.last_step_wid
+    }
+
+    /// Consume all buffered [`StepEvent`]s since the last drain.
+    /// Ordered by tick. The App calls this each frame to update its
+    /// per-cell owner/recency maps with correct attribution.
+    pub fn drain_step_events(&mut self) -> Vec<StepEvent> {
+        std::mem::take(&mut self.pending_events)
     }
 
     pub fn battle(&self) -> &Battle {
@@ -246,6 +285,8 @@ impl Player {
         // `next_wid` to 0 so the resumed round-robin matches what
         // the original forward run would have done at that tick.
         self.next_wid = 0;
+        self.last_step_wid = None;
+        self.pending_events.clear();
         self.finished = Self::battle_finished(&self.battle);
         // Drop any snapshot strictly after target — they belong to
         // the old future timeline.
@@ -263,6 +304,8 @@ impl Player {
         self.next_wid = 0;
         self.finished = Self::battle_finished(&self.battle);
         self.mode = Mode::Paused;
+        self.last_step_wid = None;
+        self.pending_events.clear();
         // Rebuild recording from scratch.
         self.recording = Recording::new(self.recording.capacity());
         self.recording.push(Snapshot { tick: 0, battle: self.battle.clone() });
@@ -305,8 +348,34 @@ impl Player {
             let wid = (self.starter + self.next_wid) % n;
             self.next_wid = (self.next_wid + 1) % n;
             if self.battle.warriors()[wid].is_alive() {
+                // Snapshot core, step, diff. Bounded O(core_size)
+                // per step — at 25k cps × 8000-cell core that's ~5%
+                // CPU, comfortably within budget for a TUI.
+                self.step_diff_scratch
+                    .copy_from_slice(self.battle.core().cells());
                 let _ = self.battle.step_one(wid);
                 self.current_tick += 1;
+                self.last_step_wid = Some(wid as u8);
+
+                let mut writes = Vec::new();
+                for (addr, (before, after)) in self
+                    .step_diff_scratch
+                    .iter()
+                    .zip(self.battle.core().cells().iter())
+                    .enumerate()
+                {
+                    if before != after {
+                        writes.push(addr as u32);
+                    }
+                }
+                if !writes.is_empty() {
+                    self.pending_events.push(StepEvent {
+                        tick: self.current_tick,
+                        wid: wid as u8,
+                        writes,
+                    });
+                }
+
                 if Self::battle_finished(&self.battle) {
                     self.finished = true;
                 }
