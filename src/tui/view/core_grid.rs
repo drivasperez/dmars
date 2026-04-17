@@ -102,6 +102,19 @@ impl Widget for CoreGrid<'_> {
         // Stash cols so the next `MoveCursor` action can translate
         // j/k into a correct PC delta.
         self.app.set_grid_cols_hint(layout.cols);
+        // Stash the drawn rect so mouse clicks can map back to
+        // cell addresses. Uses `char_rows` since each char row
+        // holds two cells — the mouse gives us a char-row, not a
+        // cell-row.
+        self.app.set_grid_layout(
+            Rect {
+                x: area.x,
+                y: area.y + layout.y_offset,
+                width: layout.cols,
+                height: layout.char_rows,
+            },
+            layout.cols,
+        );
 
         let cursor_addr = if self.app.cursor_visible() {
             Some(self.app.cursor_addr() as usize)

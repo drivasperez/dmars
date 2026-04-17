@@ -17,7 +17,10 @@ pub mod view;
 use std::io::{self, Stdout};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyEvent};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEvent, MouseButton,
+    MouseEvent, MouseEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -34,7 +37,7 @@ use self::app::App;
 pub fn run(app: App) -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -42,7 +45,7 @@ pub fn run(app: App) -> io::Result<()> {
 
     // Always restore the terminal, even if the loop errored.
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
     terminal.show_cursor()?;
 
     result
@@ -64,8 +67,10 @@ fn event_loop(
         let elapsed = last_tick.elapsed();
         let timeout = FRAME_INTERVAL.saturating_sub(elapsed);
         if event::poll(timeout)? {
-            if let Event::Key(key) = event::read()? {
-                handle_key(&mut app, key);
+            match event::read()? {
+                Event::Key(key) => handle_key(&mut app, key),
+                Event::Mouse(me) => handle_mouse(&mut app, me),
+                _ => {}
             }
         }
         let dt = last_tick.elapsed();
@@ -83,6 +88,17 @@ fn event_loop(
 fn handle_key(app: &mut App, key: KeyEvent) {
     if let Some(action) = input::dispatch(key, app.input_mode()) {
         app.apply(action);
+    }
+}
+
+/// Mouse events. Supported today:
+///   - Left click: translates via `App::click` (scrubber → seek,
+///     core grid → cursor + inspector).
+///   - Scroll wheel: currently ignored; could drive cycle-stepping
+///     in a future revision.
+fn handle_mouse(app: &mut App, me: MouseEvent) {
+    if let MouseEventKind::Down(MouseButton::Left) = me.kind {
+        app.click(me.column, me.row);
     }
 }
 
@@ -315,6 +331,36 @@ mod tests {
         handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.player.current_tick(), 100);
         assert_eq!(app.palette_buffer(), "");
+    }
+
+    #[test]
+    fn mouse_click_on_grid_moves_cursor_and_opens_inspector() {
+        use ratatui::layout::Rect;
+        let mut app = imp_vs_dwarf_app();
+        // Simulate a render that stamped a grid at (0,0) of 40
+        // cols × 20 char-rows (= 800 cells).
+        app.set_grid_layout(
+            Rect { x: 0, y: 0, width: 40, height: 20 },
+            40,
+        );
+        app.click(5, 3);
+        // char-row 3, col 5 → top cell at 3*2*40 + 5 = 245.
+        assert_eq!(app.cursor_addr(), 245);
+        assert!(app.cursor_visible());
+        assert!(app.inspect_open());
+    }
+
+    #[test]
+    fn mouse_click_on_scrubber_seeks() {
+        use ratatui::layout::Rect;
+        let mut app = imp_vs_dwarf_app();
+        // Scrubber row at y=5, x=0..100. Click at col 50 ≈ 50%.
+        app.set_scrubber_rect(Rect { x: 0, y: 5, width: 100, height: 1 });
+        let max = app.player.max_ticks();
+        app.click(50, 5);
+        // col 50 / (width-1=99) × max_ticks.
+        let expected = 50 * max / 99;
+        assert_eq!(app.player.current_tick(), expected);
     }
 
     #[test]

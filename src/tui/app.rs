@@ -6,6 +6,8 @@
 
 use std::cell::Cell;
 
+use ratatui::layout::Rect;
+
 use crate::asm::listing::ListingOutput;
 
 use super::input::{Action, InputMode};
@@ -93,6 +95,16 @@ pub struct App {
     /// us interior mutability so the render path (which only holds
     /// `&App`) can stash it for the next `MoveCursor` action.
     grid_cols_hint: Cell<u16>,
+    /// Screen rect of the core grid's drawn region (after the
+    /// vertical-centering `y_offset`) in `char` coordinates. Used
+    /// by mouse handlers to map click (col,row) back to a cell
+    /// address. Default is zero-rect, meaning "no grid drawn yet".
+    grid_rect_hint: Cell<Rect>,
+    /// Cells-per-row (= char cols) in the last-rendered grid.
+    grid_cells_per_row: Cell<u16>,
+    /// Screen rect of the scrubber row — single row in which a
+    /// click should seek to that position along the timeline.
+    scrubber_rect_hint: Cell<Rect>,
     /// Focus mode hides the right-hand panel column so the core
     /// grid takes the whole body. Toggled by `f`.
     focus_mode: bool,
@@ -153,8 +165,61 @@ impl App {
             cursor_visible: false,
             inspect_open: false,
             grid_cols_hint: Cell::new(0),
+            grid_rect_hint: Cell::new(Rect::default()),
+            grid_cells_per_row: Cell::new(0),
+            scrubber_rect_hint: Cell::new(Rect::default()),
             focus_mode: false,
             overlay: Overlay::default(),
+        }
+    }
+
+    /// Stamp grid layout info for later mouse translation. Called
+    /// by the core-grid renderer each frame.
+    pub fn set_grid_layout(&self, rect: Rect, cells_per_row: u16) {
+        self.grid_rect_hint.set(rect);
+        self.grid_cells_per_row.set(cells_per_row);
+    }
+
+    pub fn set_scrubber_rect(&self, rect: Rect) {
+        self.scrubber_rect_hint.set(rect);
+    }
+
+    /// Translate a click at `(col, row)` (terminal coords) to an
+    /// action the event loop can apply. Scrubber click → seek;
+    /// core-grid click → move cursor + open inspector.
+    pub fn click(&mut self, col: u16, row: u16) {
+        let s = self.scrubber_rect_hint.get();
+        if row == s.y && col >= s.x && col < s.x + s.width && s.width > 0 {
+            let frac = (col - s.x) as u64;
+            let denom = (s.width - 1).max(1) as u64;
+            let target =
+                (frac * self.player.max_ticks()) / denom;
+            self.player.pause();
+            self.player.seek(target);
+            return;
+        }
+
+        let g = self.grid_rect_hint.get();
+        let cells_per_row = self.grid_cells_per_row.get();
+        if cells_per_row > 0
+            && row >= g.y
+            && row < g.y + g.height
+            && col >= g.x
+            && col < g.x + g.width
+        {
+            let cx = (col - g.x) as usize;
+            let cy_char = (row - g.y) as usize;
+            // One terminal char = 2 stacked cells. A single mouse
+            // click can't distinguish which half the user meant, so
+            // we pick the top half — matches what the eye would
+            // call out as the "clicked row".
+            let addr = cy_char * 2 * cells_per_row as usize + cx;
+            let core_size = self.player.battle().core().size();
+            if addr < core_size {
+                self.cursor_visible = true;
+                self.cursor_addr = addr as u32;
+                self.inspect_open = true;
+            }
         }
     }
 

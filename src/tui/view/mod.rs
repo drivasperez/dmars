@@ -112,6 +112,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     }
 
     event_ticker::render(frame, ticker_area, app);
+    app.set_scrubber_rect(scrubber_area);
     frame.render_widget(scrubber::Scrubber::new(app), scrubber_area);
     render_status_line(frame, status, app);
 
