@@ -68,19 +68,19 @@ impl Config {
     /// every assembly.
     pub fn predefined(&self) -> crate::asm::preprocessor::expander::PredefinedConstants {
         use crate::asm::preprocessor::expander::PredefinedConstants;
-        PredefinedConstants {
-            core_size: self.core_size.to_string(),
-            max_processes: self.max_processes.to_string(),
-            max_cycles: self.max_cycles.to_string(),
-            max_length: self.max_length.to_string(),
-            min_distance: self.min_distance.to_string(),
-            version: self.version.to_string(),
-            warriors: self.warriors.to_string(),
-            rounds: self.rounds.to_string(),
-            read_limit: self.read_limit.to_string(),
-            write_limit: self.write_limit.to_string(),
-            pspace_size: self.pspace_size.to_string(),
-        }
+        PredefinedConstants::from_pairs([
+            ("CORESIZE", self.core_size.to_string()),
+            ("MAXPROCESSES", self.max_processes.to_string()),
+            ("MAXCYCLES", self.max_cycles.to_string()),
+            ("MAXLENGTH", self.max_length.to_string()),
+            ("MINDISTANCE", self.min_distance.to_string()),
+            ("VERSION", self.version.to_string()),
+            ("WARRIORS", self.warriors.to_string()),
+            ("ROUNDS", self.rounds.to_string()),
+            ("READLIMIT", self.read_limit.to_string()),
+            ("WRITELIMIT", self.write_limit.to_string()),
+            ("PSPACESIZE", self.pspace_size.to_string()),
+        ])
     }
 }
 

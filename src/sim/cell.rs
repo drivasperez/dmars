@@ -80,6 +80,64 @@ impl Modifier {
     pub fn name(self) -> &'static str {
         MODIFIER_TABLE.iter().find(|(_, m)| *m == self).map(|(n, _)| *n).unwrap()
     }
+
+    /// For "field-aligned" ops (MOV non-I, ADD/SUB/MUL/DIV/MOD,
+    /// CMP/SEQ/SNE, SLT): each tuple is `(src_a_field, src_b_field,
+    /// dst_field)` — i.e. which field of the A-operand to read, which
+    /// field of the B-operand to read (for the existing value), and
+    /// which field of the destination cell to write. `.F` and `.I`
+    /// touch both A and B; `.X` swaps. Encodes the entire pmars
+    /// modifier-dispatch table in one place.
+    pub fn field_ops(self) -> &'static [(Field, Field, Field)] {
+        use Field::{A, B};
+        match self {
+            Modifier::A => &[(A, A, A)],
+            Modifier::B => &[(B, B, B)],
+            Modifier::AB => &[(A, B, B)],
+            Modifier::BA => &[(B, A, A)],
+            Modifier::F | Modifier::I => &[(A, A, A), (B, B, B)],
+            Modifier::X => &[(A, B, B), (B, A, A)],
+        }
+    }
+
+    /// For ops that test or mutate one or both fields of the
+    /// B-operand (JMZ, JMN, DJN): which field(s) to touch.
+    pub fn b_test_fields(self) -> &'static [Field] {
+        use Field::{A, B};
+        match self {
+            Modifier::A | Modifier::BA => &[A],
+            Modifier::B | Modifier::AB => &[B],
+            Modifier::F | Modifier::X | Modifier::I => &[A, B],
+        }
+    }
+}
+
+/// Which field of an operand cell. Used by [`Modifier::field_ops`] and
+/// friends to drive the field-aligned dispatch in `exec.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    A,
+    B,
+}
+
+impl Field {
+    /// Read the corresponding field of `cell`.
+    #[inline]
+    pub fn of_cell(self, cell: &Cell) -> u32 {
+        match self {
+            Field::A => cell.a,
+            Field::B => cell.b,
+        }
+    }
+
+    /// Write `value` into the corresponding field of `cell`.
+    #[inline]
+    pub fn set_in_cell(self, cell: &mut Cell, value: u32) {
+        match self {
+            Field::A => cell.a = value,
+            Field::B => cell.b = value,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

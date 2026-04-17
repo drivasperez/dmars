@@ -95,25 +95,28 @@ pub fn expand_with_predefined(
     Ok(ExpandedProgram { lines: expander.output })
 }
 
+/// Walk `blocks` and yield every top-level EQU's `(name, body)`. Used as
+/// a pre-pass over `process_blocks` so that forward references — code
+/// referencing an EQU defined later — resolve correctly.
+fn collect_equ_macros<'a>(
+    source: &'a str,
+    blocks: &'a [Block],
+) -> impl Iterator<Item = (String, String)> + 'a {
+    blocks.iter().filter_map(move |b| match b {
+        Block::Equ { name, body, .. } => {
+            Some((name.clone(), body.text(source).trim().to_string()))
+        }
+        _ => None,
+    })
+}
+
 /// pMARS's predefined constants (`CORESIZE`, `ROUNDS`, …) as preformatted
-/// decimal strings. Lookup is a linear scan through a fixed 11-entry table;
-/// at this size a match-based dispatch beats hashing, and — more
-/// importantly — we avoid rebuilding an 11-entry `HashMap<String, String>`
-/// every time `assemble_with()` runs. Profiling the corpus bench showed
-/// `Config::predefined_macros` at ~6% inclusive time before this split out.
+/// decimal strings. Stored as a small `Vec<(&'static str, String)>` —
+/// linear scan beats a `HashMap` at this size and we don't pay for the
+/// hash table every `assemble_with()` call.
 #[derive(Debug, Default)]
 pub struct PredefinedConstants {
-    pub core_size: String,
-    pub max_processes: String,
-    pub max_cycles: String,
-    pub max_length: String,
-    pub min_distance: String,
-    pub version: String,
-    pub warriors: String,
-    pub rounds: String,
-    pub read_limit: String,
-    pub write_limit: String,
-    pub pspace_size: String,
+    entries: Vec<(&'static str, String)>,
 }
 
 impl PredefinedConstants {
@@ -121,24 +124,20 @@ impl PredefinedConstants {
         Self::default()
     }
 
+    /// Build from `(name, value)` pairs in any order. Names match
+    /// pmars's `addpredefs` table (`CORESIZE`, `MAXPROCESSES`, …).
+    pub fn from_pairs<I>(entries: I) -> Self
+    where
+        I: IntoIterator<Item = (&'static str, String)>,
+    {
+        Self { entries: entries.into_iter().collect() }
+    }
+
     fn lookup(&self, name: &str) -> Option<&str> {
-        let s: &String = match name {
-            "CORESIZE" => &self.core_size,
-            "MAXPROCESSES" => &self.max_processes,
-            "MAXCYCLES" => &self.max_cycles,
-            "MAXLENGTH" => &self.max_length,
-            "MINDISTANCE" => &self.min_distance,
-            "VERSION" => &self.version,
-            "WARRIORS" => &self.warriors,
-            "ROUNDS" => &self.rounds,
-            "READLIMIT" => &self.read_limit,
-            "WRITELIMIT" => &self.write_limit,
-            "PSPACESIZE" => &self.pspace_size,
-            _ => return None,
-        };
-        // `empty()` leaves all fields as "" — treat that as absent so the
-        // expander falls through to user text-macros.
-        if s.is_empty() { None } else { Some(s.as_str()) }
+        self.entries
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -187,20 +186,13 @@ impl<'p> Expander<'p> {
         lines: &[PLine],
         blocks: &[Block],
     ) -> PreprocessorResult<()> {
-        // Pre-pass: register every top-level EQU's explicit name
-        // before processing anything else, so code that references
-        // EQUs defined later in the file resolves correctly. The main
-        // pass below still walks each Block::Equ and runs process_equ,
-        // which adds any pending-label aliases — but won't redefine
-        // names already seen here.
-        for block in blocks {
-            if let Block::Equ { name, body, .. } = block {
-                let body_text = body.text(source).trim().to_string();
-                self.text_macros
-                    .entry(name.clone())
-                    .or_insert(body_text);
-            }
-        }
+        // Pre-pass: forward EQU references resolve correctly because
+        // every Block::Equ's explicit name is registered up front,
+        // before any code expansion. The main pass below still walks
+        // each Block::Equ and runs `process_equ` to add pending-label
+        // aliases — those are order-sensitive — but the explicit name
+        // is already there and won't be redefined.
+        self.text_macros.extend(collect_equ_macros(source, blocks));
 
         for block in blocks {
             if self.end_seen {
@@ -583,17 +575,12 @@ impl<'p> Expander<'p> {
         Ok(())
     }
 
-    /// Fused render + macro-expansion pass over a token slice. Writes directly
-    /// into a fresh `String` with space-separated tokens; identifier tokens
-    /// (optionally followed by a `&ident` concat chain) are looked up in the
-    /// text-macro table and substituted in place. Recursive expansion of
-    /// macro bodies still goes through `expand_text_into` since bodies are
-    /// stored as text rather than tokens.
-    ///
-    /// Previously this was two passes — `render_tokens` allocated an
-    /// intermediate `String`, then `expand_text` walked that to produce the
-    /// final output. Profiling showed the allocator dominating, so we
-    /// collapsed the passes and skip the intermediate buffer.
+    /// Fused render + macro-expansion pass over a token slice. Writes
+    /// directly into a fresh `String` with space-separated tokens;
+    /// identifier tokens (optionally followed by a `&ident` concat
+    /// chain) are looked up in the text-macro table and substituted in
+    /// place. Recursive expansion of macro bodies still goes through
+    /// `expand_text_into` since bodies are stored as text.
     fn render_and_expand_tokens(
         &self,
         tokens: &[PToken],
@@ -613,10 +600,9 @@ impl<'p> Expander<'p> {
                 continue;
             }
 
-            // Ident: handle optional `&ident` concat chain, then look up the
-            // resulting name. Borrow the first ident's text directly when
-            // there's no chaining — the common case and the one we most
-            // care about perf-wise.
+            // Ident: handle optional `&ident` concat chain, then look up
+            // the resulting name. Borrow the head ident's text directly
+            // when there's no chaining — the common case.
             let head_text = tok.text(source);
             let mut name_buf: Option<String> = None;
             i += 1;
@@ -635,29 +621,14 @@ impl<'p> Expander<'p> {
             }
 
             let lookup = name_buf.as_deref().unwrap_or(head_text);
-            if let Some(body) = self.lookup_macro(lookup) {
-                if visit.iter().any(|v| v == lookup) {
-                    return Err(PreprocessorError::CircularEquDefinition(lookup.to_string()));
-                }
-                visit.push(lookup.to_string());
-                out.push('(');
-                // Clone body out first: lookup_macro returned a reference into
-                // self, and expand_text_into needs &self too. Macro bodies are
-                // small and the borrow checker wants this.
-                let body_owned = body.to_string();
-                self.expand_text_into(&body_owned, &mut visit, &mut out)?;
-                out.push(')');
-                visit.pop();
-            } else {
-                out.push_str(lookup);
-            }
+            self.lookup_and_expand(lookup, &mut visit, &mut out)?;
         }
         Ok(out)
     }
 
-    /// Recursively substitute macro references in `text`, appending to `out`.
-    /// Method rather than free function so it can consult `self.predefined`
-    /// alongside `self.text_macros` via `lookup_macro`.
+    /// Recursively substitute macro references in `text`, appending to
+    /// `out`. Operates on raw bytes — recursive macro-body expansion
+    /// re-enters here.
     fn expand_text_into(
         &self,
         text: &str,
@@ -677,7 +648,8 @@ impl<'p> Expander<'p> {
             let head = read_ident_slice(text, &mut i);
             let mut name_buf: Option<String> = None;
 
-            // Chain of `&ident` concat suffixes — see `trav2` in pmars `asm.c`.
+            // Chain of `&ident` concat suffixes — see `trav2` in pmars
+            // `asm.c`.
             loop {
                 let save = i;
                 skip_inline_ws(bytes, &mut i);
@@ -703,21 +675,35 @@ impl<'p> Expander<'p> {
             }
 
             let lookup = name_buf.as_deref().unwrap_or(head);
-            if let Some(body) = self.lookup_macro(lookup) {
-                if visit.iter().any(|v| v == lookup) {
-                    return Err(PreprocessorError::CircularEquDefinition(lookup.to_string()));
-                }
-                visit.push(lookup.to_string());
-                // Clone body: borrow split between self and out.
-                let body_owned = body.to_string();
-                out.push('(');
-                self.expand_text_into(&body_owned, visit, out)?;
-                out.push(')');
-                visit.pop();
-            } else {
-                out.push_str(lookup);
-            }
+            self.lookup_and_expand(lookup, visit, out)?;
         }
+        Ok(())
+    }
+
+    /// Shared tail of both expansion loops: take a resolved (post-`&`-
+    /// chain) macro name, look it up, recursively expand its body
+    /// wrapped in `(...)`, and detect circular EQU references via
+    /// `visit`. If the name isn't a macro, write it through verbatim.
+    fn lookup_and_expand(
+        &self,
+        lookup: &str,
+        visit: &mut Vec<String>,
+        out: &mut String,
+    ) -> PreprocessorResult<()> {
+        let Some(body) = self.lookup_macro(lookup) else {
+            out.push_str(lookup);
+            return Ok(());
+        };
+        if visit.iter().any(|v| v == lookup) {
+            return Err(PreprocessorError::CircularEquDefinition(lookup.to_string()));
+        }
+        visit.push(lookup.to_string());
+        // Clone body: borrow split between &self and &mut out.
+        let body_owned = body.to_string();
+        out.push('(');
+        self.expand_text_into(&body_owned, visit, out)?;
+        out.push(')');
+        visit.pop();
         Ok(())
     }
 }

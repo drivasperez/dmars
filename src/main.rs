@@ -140,21 +140,20 @@ fn run_assemble(args: &AssembleArgs) -> Result<(), RunError> {
 /// `"%3s%c%-2s %c%6d, %c%6d %4s"` so round-trips through the pmars oracle
 /// diff identically.
 fn render_load_file(listing: &ListingOutput) -> String {
+    use std::fmt::Write;
     let mut out = String::new();
     match &listing.org {
-        Some(OrgTarget::Numeric(n)) => {
-            out.push_str(&format!("{:6} {:>3}{:3}  {:>6}\n", "", "ORG", "", n));
-        }
-        Some(OrgTarget::Symbolic(s)) => {
-            out.push_str(&format!("{:6} {:>3}{:3}  {:>6}\n", "", "ORG", "", s));
-        }
+        Some(OrgTarget::Numeric(n)) => writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", n).unwrap(),
+        Some(OrgTarget::Symbolic(s)) => writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", s).unwrap(),
         None => {}
     }
     for inst in &listing.instructions {
-        out.push_str(&format!(
-            "{:6} {:>3}.{:<2} {}{:6}, {}{:6} {:<4}\n",
+        writeln!(
+            out,
+            "{:6} {:>3}.{:<2} {}{:6}, {}{:6} {:<4}",
             "", inst.opcode, inst.modifier, inst.a_mode, inst.a_value, inst.b_mode, inst.b_value, "",
-        ));
+        )
+        .unwrap();
     }
     out.push_str("       END\n");
     out
@@ -450,21 +449,31 @@ fn print_tally(wins: &[u32], ties: u32) {
 }
 
 fn print_json(wins: &[u32], ties: u32, rounds: i64, last_cycles: u64) {
-    let mut s = String::from("{\"rounds\":");
-    s.push_str(&rounds.to_string());
-    s.push_str(",\"wins\":[");
-    for (i, w) in wins.iter().enumerate() {
-        if i > 0 {
-            s.push(',');
+    println!("{}", JsonReport { wins, ties, rounds, last_cycles });
+}
+
+struct JsonReport<'a> {
+    wins: &'a [u32],
+    ties: u32,
+    rounds: i64,
+    last_cycles: u64,
+}
+
+impl std::fmt::Display for JsonReport<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, r#"{{"rounds":{},"wins":["#, self.rounds)?;
+        for (i, w) in self.wins.iter().enumerate() {
+            if i > 0 {
+                f.write_str(",")?;
+            }
+            write!(f, "{w}")?;
         }
-        s.push_str(&w.to_string());
+        write!(
+            f,
+            r#"],"ties":{},"last_round_cycles":{}}}"#,
+            self.ties, self.last_cycles
+        )
     }
-    s.push_str("],\"ties\":");
-    s.push_str(&ties.to_string());
-    s.push_str(",\"last_round_cycles\":");
-    s.push_str(&last_cycles.to_string());
-    s.push('}');
-    println!("{s}");
 }
 
 fn describe_outcome(r: &RoundResult, sources: &[(PathBuf, ListingOutput)]) -> String {

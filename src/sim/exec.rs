@@ -20,7 +20,7 @@
 //!   - `.X`  source = (B,A) of A-operand,    dest = (A,B) of B-operand
 //!   - `.I`  whole-cell copy (MOV only); arithmetic treats it as `.F`
 
-use crate::sim::cell::{Cell, Mode, Modifier, Op};
+use crate::sim::cell::{Cell, Field, Mode, Modifier, Op};
 use crate::sim::core::Core;
 use crate::sim::pspace::PSpace;
 use crate::sim::warrior::Warrior;
@@ -43,6 +43,17 @@ struct Operand {
     addr: u32,
     a_field: u32,
     b_field: u32,
+}
+
+impl Operand {
+    /// Read the captured value of `field`.
+    #[inline]
+    fn read(&self, field: Field) -> u32 {
+        match field {
+            Field::A => self.a_field,
+            Field::B => self.b_field,
+        }
+    }
 }
 
 /// Evaluate one operand, applying any pre-decrement / post-increment side
@@ -155,24 +166,24 @@ pub fn step(
 
         Op::Add => {
             let f = |s: u32, d: u32| add_mod(d, s, cs);
-            apply_arith(core, modifier, &a_op, &b_op, f);
+            apply_field_ops(core, modifier, &a_op, &b_op, f);
             warrior.push(next_pc);
             StepOutcome::Continue
         }
         Op::Sub => {
             let f = |s: u32, d: u32| sub_mod(d, s, cs);
-            apply_arith(core, modifier, &a_op, &b_op, f);
+            apply_field_ops(core, modifier, &a_op, &b_op, f);
             warrior.push(next_pc);
             StepOutcome::Continue
         }
         Op::Mul => {
             let f = |s: u32, d: u32| ((s as u64 * d as u64) % cs as u64) as u32;
-            apply_arith(core, modifier, &a_op, &b_op, f);
+            apply_field_ops(core, modifier, &a_op, &b_op, f);
             warrior.push(next_pc);
             StepOutcome::Continue
         }
         Op::Div => {
-            if exec_div_or_mod(core, modifier, &a_op, &b_op, |s, d| d / s) {
+            if apply_div_or_mod(core, modifier, &a_op, &b_op, |s, d| d / s) {
                 warrior.push(next_pc);
                 StepOutcome::Continue
             } else {
@@ -180,7 +191,7 @@ pub fn step(
             }
         }
         Op::Mod => {
-            if exec_div_or_mod(core, modifier, &a_op, &b_op, |s, d| d % s) {
+            if apply_div_or_mod(core, modifier, &a_op, &b_op, |s, d| d % s) {
                 warrior.push(next_pc);
                 StepOutcome::Continue
             } else {
@@ -193,58 +204,34 @@ pub fn step(
             StepOutcome::Continue
         }
         Op::Jmz => {
-            let take = match modifier {
-                Modifier::A | Modifier::BA => b_op.a_field == 0,
-                Modifier::B | Modifier::AB => b_op.b_field == 0,
-                Modifier::F | Modifier::X | Modifier::I => b_op.a_field == 0 && b_op.b_field == 0,
-            };
+            // Jump if every tested field of B-operand is zero.
+            let take = modifier.b_test_fields().iter().all(|f| b_op.read(*f) == 0);
             warrior.push(if take { a_op.addr } else { next_pc });
             StepOutcome::Continue
         }
         Op::Jmn => {
-            let take = match modifier {
-                Modifier::A | Modifier::BA => b_op.a_field != 0,
-                Modifier::B | Modifier::AB => b_op.b_field != 0,
-                Modifier::F | Modifier::X | Modifier::I => b_op.a_field != 0 || b_op.b_field != 0,
-            };
+            // Jump if any tested field of B-operand is non-zero.
+            let take = modifier.b_test_fields().iter().any(|f| b_op.read(*f) != 0);
             warrior.push(if take { a_op.addr } else { next_pc });
             StepOutcome::Continue
         }
         Op::Djn => {
-            // Decrement first, then compare *post-decrement* value to zero.
-            // pmars matches its `--memory[addrB].X_value == ... break`
-            // convention: A/BA touches A-field; B/AB touches B-field;
-            // F/X/I touches both.
+            // Decrement each tested field of the cell at b_op.addr.
+            // Jump if any post-decrement value is non-zero (matches
+            // pmars's `if (... == 1) break` convention: pre-dec == 1
+            // ⟺ post-dec == 0).
             let mut c = core.get(b_op.addr);
-            let (after_a, after_b) = match modifier {
-                Modifier::A | Modifier::BA => {
-                    let v = if c.a == 0 { cs - 1 } else { c.a - 1 };
-                    c.a = v;
-                    (Some(v), None)
+            let mut any_nonzero = false;
+            for &f in modifier.b_test_fields() {
+                let cur = f.of_cell(&c);
+                let new = if cur == 0 { cs - 1 } else { cur - 1 };
+                f.set_in_cell(&mut c, new);
+                if new != 0 {
+                    any_nonzero = true;
                 }
-                Modifier::B | Modifier::AB => {
-                    let v = if c.b == 0 { cs - 1 } else { c.b - 1 };
-                    c.b = v;
-                    (None, Some(v))
-                }
-                Modifier::F | Modifier::X | Modifier::I => {
-                    let va = if c.a == 0 { cs - 1 } else { c.a - 1 };
-                    let vb = if c.b == 0 { cs - 1 } else { c.b - 1 };
-                    c.a = va;
-                    c.b = vb;
-                    (Some(va), Some(vb))
-                }
-            };
+            }
             core.set(b_op.addr, c);
-            // Take the jump if the decremented field(s) are non-zero.
-            // For F/X/I: jump if either field non-zero (i.e. not both zero).
-            let take = match (after_a, after_b) {
-                (Some(a), None) => a != 0,
-                (None, Some(b)) => b != 0,
-                (Some(a), Some(b)) => a != 0 || b != 0,
-                (None, None) => unreachable!(),
-            };
-            warrior.push(if take { a_op.addr } else { next_pc });
+            warrior.push(if any_nonzero { a_op.addr } else { next_pc });
             StepOutcome::Continue
         }
 
@@ -291,177 +278,115 @@ pub fn step(
     }
 }
 
-/// LDP: load from pspace[index] into B-operand cell. Index source and
-/// destination field depend on the modifier (matches pmars sim.c).
+/// LDP: load from pspace[index] into B-operand cell. The (src, dst)
+/// field pair follows pmars's modifier table (note: F/X/I behave like
+/// B — single-field, not parallel).
 fn exec_ldp(core: &mut Core, pspace: &PSpace, modifier: Modifier, a: &Operand, b: &Operand) {
+    let (src, dst) = ldp_stp_fields(modifier);
     let mut dest = core.get(b.addr);
-    match modifier {
-        Modifier::A => dest.a = pspace.read(a.a_field),
-        Modifier::B | Modifier::F | Modifier::X | Modifier::I => {
-            dest.b = pspace.read(a.b_field);
-        }
-        Modifier::AB => dest.b = pspace.read(a.a_field),
-        Modifier::BA => dest.a = pspace.read(a.b_field),
-    }
+    dst.set_in_cell(&mut dest, pspace.read(a.read(src)));
     core.set(b.addr, dest);
 }
 
 /// STP: store A-operand value into pspace[index]. Index from B-operand.
 fn exec_stp(pspace: &mut PSpace, modifier: Modifier, a: &Operand, b: &Operand) {
+    let (src, dst) = ldp_stp_fields(modifier);
+    pspace.write(b.read(dst), a.read(src));
+}
+
+/// LDP/STP modifier table. The `dst` slot in LDP is the cell field
+/// written; in STP it's the field of B used as the pspace index.
+/// .F/.X/.I behave the same as .B (single-field), unlike the
+/// arithmetic ops where they touch both fields.
+fn ldp_stp_fields(modifier: Modifier) -> (Field, Field) {
+    use Field::{A, B};
     match modifier {
-        Modifier::A => pspace.write(b.a_field, a.a_field),
-        Modifier::B | Modifier::F | Modifier::X | Modifier::I => {
-            pspace.write(b.b_field, a.b_field);
-        }
-        Modifier::AB => pspace.write(b.b_field, a.a_field),
-        Modifier::BA => pspace.write(b.a_field, a.b_field),
+        Modifier::A => (A, A),
+        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (B, B),
+        Modifier::AB => (A, B),
+        Modifier::BA => (B, A),
     }
 }
 
 fn exec_mov(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand) {
-    let mut dest = core.get(b.addr);
-    match modifier {
-        Modifier::A => dest.a = a.a_field,
-        Modifier::B => dest.b = a.b_field,
-        Modifier::AB => dest.b = a.a_field,
-        Modifier::BA => dest.a = a.b_field,
-        Modifier::F => {
-            dest.a = a.a_field;
-            dest.b = a.b_field;
-        }
-        Modifier::X => {
-            dest.b = a.a_field;
-            dest.a = a.b_field;
-        }
-        Modifier::I => {
-            // Whole-cell copy with a quirk: pmars copies opcode/modes
-            // from the *current* state of the source cell, but for the
-            // A/B fields uses the *captured* values from operand
-            // evaluation (i.e. pre-postincrement). Matters when the A
-            // operand was a postincrement that mutated the source cell
-            // itself. See pmars sim.c around line 1357 (MOV.I).
-            let src = core.get(a.addr);
-            dest.op = src.op;
-            dest.modes = src.modes;
-            dest.a = a.a_field;
-            dest.b = a.b_field;
-        }
+    if modifier == Modifier::I {
+        // Whole-cell copy with a quirk: pmars copies opcode/modes from
+        // the *current* state of the source cell, but the A/B fields
+        // use the *captured* values from operand evaluation (i.e.
+        // pre-postincrement). Matters when the A operand was a
+        // postincrement that mutated the source cell itself. See pmars
+        // sim.c ~line 1357.
+        let src = core.get(a.addr);
+        let mut dest = core.get(b.addr);
+        dest.op = src.op;
+        dest.modes = src.modes;
+        dest.a = a.a_field;
+        dest.b = a.b_field;
+        core.set(b.addr, dest);
+        return;
     }
-    core.set(b.addr, dest);
+    apply_field_ops(core, modifier, a, b, |s, _| s);
 }
 
-fn apply_arith<F>(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand, f: F)
+/// For each field-op that the modifier specifies, write
+/// `f(a_field_of_a_operand, b_field_of_b_operand)` into the
+/// destination field. Drives MOV (non-I) and the arithmetic family.
+fn apply_field_ops<F>(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand, f: F)
 where
     F: Fn(u32, u32) -> u32,
 {
     let mut dest = core.get(b.addr);
-    match modifier {
-        Modifier::A => dest.a = f(a.a_field, b.a_field),
-        Modifier::B => dest.b = f(a.b_field, b.b_field),
-        Modifier::AB => dest.b = f(a.a_field, b.b_field),
-        Modifier::BA => dest.a = f(a.b_field, b.a_field),
-        Modifier::F | Modifier::I => {
-            dest.a = f(a.a_field, b.a_field);
-            dest.b = f(a.b_field, b.b_field);
-        }
-        Modifier::X => {
-            dest.b = f(a.a_field, b.b_field);
-            dest.a = f(a.b_field, b.a_field);
-        }
+    for &(sa, sb, dst) in modifier.field_ops() {
+        dst.set_in_cell(&mut dest, f(a.read(sa), b.read(sb)));
     }
     core.set(b.addr, dest);
 }
 
-/// Returns true if the warrior survives. For `.F`/`.I`/`.X` modifiers,
-/// pmars writes the surviving field even when the other side divides by
-/// zero, then dies. We mirror that.
-fn exec_div_or_mod<F>(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand, f: F) -> bool
+/// DIV/MOD variant: same shape as `apply_field_ops`, but skip the write
+/// (and mark warrior as not surviving) when the divisor is zero. Per
+/// pmars: surviving fields are still written even when the other side
+/// divides by zero.
+fn apply_div_or_mod<F>(
+    core: &mut Core,
+    modifier: Modifier,
+    a: &Operand,
+    b: &Operand,
+    f: F,
+) -> bool
 where
     F: Fn(u32, u32) -> u32,
 {
     let mut dest = core.get(b.addr);
     let mut survived = true;
-    match modifier {
-        Modifier::A => {
-            if a.a_field == 0 {
-                return false;
-            }
-            dest.a = f(a.a_field, b.a_field);
+    for &(sa, sb, dst) in modifier.field_ops() {
+        let divisor = a.read(sa);
+        if divisor == 0 {
+            survived = false;
+            continue;
         }
-        Modifier::B => {
-            if a.b_field == 0 {
-                return false;
-            }
-            dest.b = f(a.b_field, b.b_field);
-        }
-        Modifier::AB => {
-            if a.a_field == 0 {
-                return false;
-            }
-            dest.b = f(a.a_field, b.b_field);
-        }
-        Modifier::BA => {
-            if a.b_field == 0 {
-                return false;
-            }
-            dest.a = f(a.b_field, b.a_field);
-        }
-        Modifier::F | Modifier::I => {
-            if a.a_field != 0 {
-                dest.a = f(a.a_field, b.a_field);
-            } else {
-                survived = false;
-            }
-            if a.b_field != 0 {
-                dest.b = f(a.b_field, b.b_field);
-            } else {
-                survived = false;
-            }
-        }
-        Modifier::X => {
-            if a.b_field != 0 {
-                dest.b = f(a.b_field, b.b_field);
-            } else {
-                survived = false;
-            }
-            if a.a_field != 0 {
-                dest.a = f(a.a_field, b.a_field);
-            } else {
-                survived = false;
-            }
-        }
+        dst.set_in_cell(&mut dest, f(divisor, b.read(sb)));
     }
     core.set(b.addr, dest);
     survived
 }
 
 fn compare_eq(core: &Core, modifier: Modifier, a: &Operand, b: &Operand) -> bool {
-    match modifier {
-        Modifier::A => a.a_field == b.a_field,
-        Modifier::B => a.b_field == b.b_field,
-        Modifier::AB => a.a_field == b.b_field,
-        Modifier::BA => a.b_field == b.a_field,
-        Modifier::F => a.a_field == b.a_field && a.b_field == b.b_field,
-        Modifier::X => a.a_field == b.b_field && a.b_field == b.a_field,
-        Modifier::I => {
-            // Whole-cell compare against current state. Re-read both;
-            // operand evaluation may have mutated either.
-            let ca = core.get(a.addr);
-            let cb = core.get(b.addr);
-            ca == cb
-        }
+    if modifier == Modifier::I {
+        // Whole-cell compare against current state. Re-read both;
+        // operand evaluation may have mutated either.
+        return core.get(a.addr) == core.get(b.addr);
     }
+    modifier
+        .field_ops()
+        .iter()
+        .all(|&(sa, sb, _)| a.read(sa) == b.read(sb))
 }
 
 fn compare_lt(modifier: Modifier, a: &Operand, b: &Operand) -> bool {
-    match modifier {
-        Modifier::A => a.a_field < b.a_field,
-        Modifier::B => a.b_field < b.b_field,
-        Modifier::AB => a.a_field < b.b_field,
-        Modifier::BA => a.b_field < b.a_field,
-        Modifier::F | Modifier::I => a.a_field < b.a_field && a.b_field < b.b_field,
-        Modifier::X => a.a_field < b.b_field && a.b_field < b.a_field,
-    }
+    modifier
+        .field_ops()
+        .iter()
+        .all(|&(sa, sb, _)| a.read(sa) < b.read(sb))
 }
 
 /// Format a cell as a single line of disassembly, matching pmars's
