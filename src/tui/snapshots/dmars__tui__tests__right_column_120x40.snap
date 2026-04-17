@@ -2,7 +2,7 @@
 source: src/tui/mod.rs
 expression: panel.trim_end()
 ---
-█ imp                                           
+█ imp  (off-code)                               
    1 MOV.I $0, $1                               
    2 END                                        
                                                 

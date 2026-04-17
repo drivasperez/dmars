@@ -31,16 +31,26 @@ fn fmt_rate(r: f64) -> String {
     }
 }
 
-/// Right-column width. Wider than M3.3's 32 cols so the source
-/// panel can fit typical Redcode instruction lines without folding.
-/// If the terminal is narrower than `MIN_PANEL_TERMINAL` we drop
-/// the column and let the grid take the whole width.
-const PANEL_WIDTH: u16 = 48;
+/// Minimum and maximum right-column (source+warriors) widths. The
+/// actual width scales with terminal size — we want a comfortable
+/// reading pane on big monitors but don't starve the core grid.
+///
+/// Longest Redcode line in the corpus is ~78 chars (banner
+/// comments); 80 keeps them intact. Below `MIN_PANEL_WIDTH` the
+/// panel is too cramped to be useful and we hide it.
+const MIN_PANEL_WIDTH: u16 = 48;
+const MAX_PANEL_WIDTH: u16 = 84;
 const MIN_PANEL_TERMINAL: u16 = 80;
 /// Minimum rows the warrior list needs before we'd rather give the
 /// space to the source panel. Below this, the source panel takes
 /// the whole right column.
 const MIN_WARRIOR_LIST_ROWS: u16 = 10;
+
+/// Given the full body width, return the panel width. Scales
+/// roughly as 1/3 of the terminal, clamped to [MIN, MAX].
+fn panel_width(body_w: u16) -> u16 {
+    (body_w / 3).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH)
+}
 
 /// Compose the UI. Layout as of M3.3:
 ///
@@ -66,9 +76,10 @@ pub fn render(frame: &mut Frame, app: &App) {
     let status = outer[2];
 
     if body.width >= MIN_PANEL_TERMINAL {
+        let pw = panel_width(body.width);
         let cols = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Min(0), Constraint::Length(PANEL_WIDTH)])
+            .constraints([Constraint::Min(0), Constraint::Length(pw)])
             .split(body);
         frame.render_widget(CoreGrid::new(app), cols[0]);
 

@@ -40,16 +40,21 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
 
-    // Resolve the current PC to a source line, if possible.
+    // Resolve the current PC to a source line, if possible. Fall
+    // back to App's sticky `last_source_line` so the panel keeps
+    // showing meaningful position while the warrior runs outside
+    // its loaded code (e.g. an aeka launching imps into pspace).
     let core_size = app.player.battle().core().size() as u32;
-    let current_line = pc_to_source_line(
+    let live_line = pc_to_source_line(
         warrior.peek_head_pc(),
         warrior.position,
         core_size,
         &source.listing,
     );
+    let stuck = live_line.is_none();
+    let current_line = live_line.or_else(|| app.last_source_line(focus));
 
-    render_source(frame, area, source, focus, current_line);
+    render_source(frame, area, source, focus, current_line, stuck);
 }
 
 fn render_placeholder(frame: &mut Frame, area: Rect) {
@@ -71,10 +76,8 @@ fn render_source(
     source: &WarriorSource,
     wid: usize,
     current_line: Option<u32>,
+    stuck: bool,
 ) {
-    // Header: filename, truncated if needed. 1 row.
-    // Separator: 1 row.
-    // Body: remaining rows.
     let header_rect = Rect { x: area.x, y: area.y, width: area.width, height: 1 };
     let body_rect = Rect {
         x: area.x,
@@ -83,14 +86,24 @@ fn render_source(
         height: area.height.saturating_sub(1),
     };
     let swatch = warrior_swatch(wid);
-    let header = Line::from(vec![
+    let mut header_spans = vec![
         Span::styled("█ ", Style::default().fg(swatch)),
         Span::styled(
-            truncate(&source.path, area.width.saturating_sub(2) as usize),
+            truncate(&source.path, (area.width as usize).saturating_sub(2)),
             Style::default().fg(swatch).add_modifier(Modifier::BOLD),
         ),
-    ]);
-    frame.render_widget(Paragraph::new(header), header_rect);
+    ];
+    if stuck {
+        // When the current PC is outside the warrior's loaded
+        // code, we're still showing the *last mapped* line so the
+        // panel isn't useless. Mark that caveat in the header so
+        // the user knows they're not watching live execution.
+        header_spans.push(Span::styled(
+            "  (off-code)",
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(header_spans)), header_rect);
 
     if body_rect.height == 0 {
         return;

@@ -63,10 +63,18 @@ pub struct App {
     /// Warrior currently highlighted in the source panel. Cycled
     /// by Tab.
     focus_wid: usize,
+    /// Per-warrior "last source line the warrior's PC resolved to".
+    /// Updated by `refresh` whenever the current PC is inside the
+    /// warrior's loaded code; left alone otherwise so the source
+    /// panel keeps showing the most recent known position during
+    /// the long stretches when aeka/flashpaper-style warriors jump
+    /// into pspace or vector territory outside their listing.
+    last_source_line: Vec<Option<u32>>,
 }
 
 impl App {
     pub fn new(player: Player) -> Self {
+        let n_warriors = player.battle().warriors().len();
         Self {
             player,
             should_quit: false,
@@ -75,6 +83,7 @@ impl App {
             goto_buffer: String::new(),
             sources: Vec::new(),
             focus_wid: 0,
+            last_source_line: vec![None; n_warriors],
         }
     }
 
@@ -206,10 +215,42 @@ impl App {
         }
     }
 
-    /// Called once per frame by the event loop (kept as a no-op
-    /// hook so the render layer doesn't have to change when some
-    /// future feature needs per-frame recomputation again).
-    pub fn refresh(&mut self) {}
+    /// Per-warrior sticky "last source line the PC resolved to".
+    /// `None` until the warrior first executes inside its loaded
+    /// code. The source panel uses this as a fallback when the
+    /// current PC is outside the warrior's `instructions` slice —
+    /// e.g. after a jump into pspace territory.
+    pub fn last_source_line(&self, wid: usize) -> Option<u32> {
+        self.last_source_line.get(wid).and_then(|v| *v)
+    }
+
+    /// Called once per frame by the event loop. Updates the
+    /// sticky per-warrior `last_source_line` cache so the source
+    /// panel has a fallback when a PC leaves the warrior's loaded
+    /// region.
+    pub fn refresh(&mut self) {
+        let core_size = self.player.battle().core().size() as u64;
+        for (wid, w) in self.player.battle().warriors().iter().enumerate() {
+            let Some(pc) = w.peek_head_pc() else {
+                continue;
+            };
+            let Some(src) = self.sources.get(wid) else {
+                continue;
+            };
+            let offset =
+                ((pc as u64 + core_size - w.position as u64) % core_size) as usize;
+            if let Some(line) = src
+                .listing
+                .instructions
+                .get(offset)
+                .and_then(|i| i.source_line)
+            {
+                if let Some(slot) = self.last_source_line.get_mut(wid) {
+                    *slot = Some(line);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
