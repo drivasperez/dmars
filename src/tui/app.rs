@@ -93,6 +93,9 @@ pub struct App {
     /// us interior mutability so the render path (which only holds
     /// `&App`) can stash it for the next `MoveCursor` action.
     grid_cols_hint: Cell<u16>,
+    /// Focus mode hides the right-hand panel column so the core
+    /// grid takes the whole body. Toggled by `f`.
+    focus_mode: bool,
 }
 
 impl App {
@@ -113,7 +116,12 @@ impl App {
             cursor_visible: false,
             inspect_open: false,
             grid_cols_hint: Cell::new(0),
+            focus_mode: false,
         }
+    }
+
+    pub fn focus_mode(&self) -> bool {
+        self.focus_mode
     }
 
     pub fn cursor_addr(&self) -> u32 {
@@ -333,6 +341,9 @@ impl App {
             }
             Action::PaletteCancel => {
                 self.cancel_palette();
+            }
+            Action::ToggleFocusMode => {
+                self.focus_mode = !self.focus_mode;
             }
         }
     }

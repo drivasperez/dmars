@@ -76,7 +76,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     let scrubber_area = outer[1];
     let status = outer[2];
 
-    if body.width >= MIN_PANEL_TERMINAL {
+    if body.width >= MIN_PANEL_TERMINAL && !app.focus_mode() {
         let pw = panel_width(body.width);
         let cols = Layout::default()
             .direction(Direction::Horizontal)
