@@ -47,6 +47,10 @@ pub enum EventKind {
     Split,
     /// The round ended (only one — or zero — survivors).
     RoundEnd,
+    /// A PC breakpoint at this address fired.
+    PcBreak(u32),
+    /// A write breakpoint at this address fired.
+    WriteBreak(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +112,12 @@ pub struct Player {
     /// replay (the events that happen after a seek are the only
     /// ones that still apply).
     events: std::collections::VecDeque<Event>,
+    /// PC breakpoints. When any warrior's *next* PC lands on one
+    /// of these after a step, we auto-pause.
+    pc_breakpoints: std::collections::HashSet<u32>,
+    /// Write breakpoints. When `Core::write_log` after a step
+    /// contains any of these, we auto-pause.
+    write_breakpoints: std::collections::HashSet<u32>,
 }
 
 /// Player mode. `Playing` carries the desired rate in cycles per
@@ -192,7 +202,42 @@ impl Player {
             last_touched,
             initial_owners,
             events: std::collections::VecDeque::with_capacity(64),
+            pc_breakpoints: std::collections::HashSet::new(),
+            write_breakpoints: std::collections::HashSet::new(),
         }
+    }
+
+    pub fn pc_breakpoints(&self) -> &std::collections::HashSet<u32> {
+        &self.pc_breakpoints
+    }
+
+    pub fn write_breakpoints(&self) -> &std::collections::HashSet<u32> {
+        &self.write_breakpoints
+    }
+
+    /// Toggle a PC breakpoint. Returns whether it is now set.
+    pub fn toggle_pc_breakpoint(&mut self, addr: u32) -> bool {
+        if !self.pc_breakpoints.insert(addr) {
+            self.pc_breakpoints.remove(&addr);
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Toggle a write breakpoint. Returns whether it is now set.
+    pub fn toggle_write_breakpoint(&mut self, addr: u32) -> bool {
+        if !self.write_breakpoints.insert(addr) {
+            self.write_breakpoints.remove(&addr);
+            false
+        } else {
+            true
+        }
+    }
+
+    pub fn clear_breakpoints(&mut self) {
+        self.pc_breakpoints.clear();
+        self.write_breakpoints.clear();
     }
 
     /// Most recent events, newest-last, capped at the ring size.
@@ -475,6 +520,47 @@ impl Player {
                     if pool_after > pool_before {
                         self.push_event(Event { tick: now, wid: Some(wid8), kind: EventKind::Split });
                     }
+                }
+
+                // Collect breakpoint hits first (shared-borrow
+                // reads on core/warriors) then drain them into
+                // events — side-steps the aliasing check that
+                // `push_event` takes `&mut self`.
+                let mut write_hits: Vec<u32> = Vec::new();
+                if !self.write_breakpoints.is_empty() {
+                    let mut fired: std::collections::HashSet<u32> =
+                        std::collections::HashSet::new();
+                    for &addr in self.battle.core().write_log() {
+                        if self.write_breakpoints.contains(&addr) && fired.insert(addr) {
+                            write_hits.push(addr);
+                        }
+                    }
+                }
+                let mut pc_hits: Vec<(u8, u32)> = Vec::new();
+                if !self.pc_breakpoints.is_empty() {
+                    for w in self.battle.warriors() {
+                        if let Some(next_pc) = w.peek_head_pc() {
+                            if self.pc_breakpoints.contains(&next_pc) {
+                                pc_hits.push((w.id as u8, next_pc));
+                            }
+                        }
+                    }
+                }
+                for addr in write_hits {
+                    self.push_event(Event {
+                        tick: now,
+                        wid: Some(wid8),
+                        kind: EventKind::WriteBreak(addr),
+                    });
+                    self.mode = Mode::Paused;
+                }
+                for (w, pc) in pc_hits {
+                    self.push_event(Event {
+                        tick: now,
+                        wid: Some(w),
+                        kind: EventKind::PcBreak(pc),
+                    });
+                    self.mode = Mode::Paused;
                 }
 
                 if Self::battle_finished(&self.battle) {

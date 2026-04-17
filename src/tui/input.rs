@@ -82,6 +82,8 @@ pub enum Action {
     /// Toggle focus mode (`f`): hides side panels and gives the
     /// core grid the whole body width for a cinematic view.
     ToggleFocusMode,
+    /// Toggle a PC breakpoint at the cursor's current address.
+    ToggleBreakAtCursor,
 }
 
 pub fn dispatch(key: KeyEvent, mode: InputMode) -> Option<Action> {
@@ -127,6 +129,7 @@ fn dispatch_normal(key: KeyEvent) -> Option<Action> {
         (KeyCode::Enter, _) => Some(Action::OpenInspector),
         (KeyCode::Char(':'), _) => Some(Action::BeginPalette),
         (KeyCode::Char('f'), _) => Some(Action::ToggleFocusMode),
+        (KeyCode::Char('b'), _) => Some(Action::ToggleBreakAtCursor),
         _ => None,
     }
 }

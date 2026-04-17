@@ -345,6 +345,14 @@ impl App {
             Action::ToggleFocusMode => {
                 self.focus_mode = !self.focus_mode;
             }
+            Action::ToggleBreakAtCursor => {
+                let addr = self.cursor_addr;
+                let on = self.player.toggle_pc_breakpoint(addr);
+                self.palette_feedback = Some(format!(
+                    "pc break @ {addr} {}",
+                    if on { "set" } else { "cleared" }
+                ));
+            }
         }
     }
 
@@ -396,6 +404,37 @@ impl App {
             }
             ("restart" | "r", []) => self.apply(Action::Restart),
             ("quit" | "q", []) => self.should_quit = true,
+            ("break" | "b", ["clear"]) => {
+                self.player.clear_breakpoints();
+                self.palette_feedback = Some("breakpoints cleared".into());
+            }
+            ("break" | "b", [kind, addr]) => match (*kind, addr.parse::<u32>()) {
+                ("pc", Ok(a)) => {
+                    let on = self.player.toggle_pc_breakpoint(a);
+                    self.palette_feedback = Some(format!(
+                        "pc break @ {a} {}",
+                        if on { "set" } else { "cleared" }
+                    ));
+                }
+                ("write" | "w", Ok(a)) => {
+                    let on = self.player.toggle_write_breakpoint(a);
+                    self.palette_feedback = Some(format!(
+                        "write break @ {a} {}",
+                        if on { "set" } else { "cleared" }
+                    ));
+                }
+                (_, Err(_)) => {
+                    self.palette_feedback = Some(format!("break: not a number: {addr}"));
+                }
+                _ => {
+                    self.palette_feedback =
+                        Some(format!("break: unknown kind {kind} (try pc or write)"));
+                }
+            },
+            ("break" | "b", _) => {
+                self.palette_feedback =
+                    Some("usage: break pc|write <addr>  |  break clear".into());
+            }
             _ => {
                 self.palette_feedback = Some(format!("unknown: {cmd}"));
             }

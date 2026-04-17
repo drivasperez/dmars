@@ -33,9 +33,11 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let mut used = 0;
     for ev in events.iter().rev() {
         let (label, color) = match ev.kind {
-            EventKind::Death => ("died", Color::Red),
-            EventKind::Split => ("split", Color::Green),
-            EventKind::RoundEnd => ("round end", Color::White),
+            EventKind::Death => ("died".to_string(), Color::Red),
+            EventKind::Split => ("split".to_string(), Color::Green),
+            EventKind::RoundEnd => ("round end".to_string(), Color::White),
+            EventKind::PcBreak(addr) => (format!("pc break @{addr}"), Color::Magenta),
+            EventKind::WriteBreak(addr) => (format!("write break @{addr}"), Color::Magenta),
         };
         let who = ev.wid.map(|w| {
             let name = app
