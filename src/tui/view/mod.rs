@@ -5,6 +5,7 @@
 //! what ratatui itself maintains.
 
 pub mod core_grid;
+pub mod event_ticker;
 pub mod inspect_popover;
 pub mod scrubber;
 pub mod source_panel;
@@ -68,13 +69,15 @@ pub fn render(frame: &mut Frame, app: &App) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Min(0),     // body (grid + panel)
+            Constraint::Length(1),  // event ticker
             Constraint::Length(1),  // scrubber
             Constraint::Length(1),  // status bar
         ])
         .split(area);
     let body = outer[0];
-    let scrubber_area = outer[1];
-    let status = outer[2];
+    let ticker_area = outer[1];
+    let scrubber_area = outer[2];
+    let status = outer[3];
 
     if body.width >= MIN_PANEL_TERMINAL && !app.focus_mode() {
         let pw = panel_width(body.width);
@@ -108,6 +111,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         frame.render_widget(CoreGrid::new(app), body);
     }
 
+    event_ticker::render(frame, ticker_area, app);
     frame.render_widget(scrubber::Scrubber::new(app), scrubber_area);
     render_status_line(frame, status, app);
 

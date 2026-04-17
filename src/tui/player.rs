@@ -35,6 +35,27 @@ use super::recording::{Recording, Snapshot};
 /// it to `Age::Dead` — see `app::NEVER_TOUCHED`.
 pub const NEVER_TOUCHED: u64 = u64::MAX;
 
+/// Notable moments the event ticker surfaces. Intentionally coarse
+/// (a process spawning a single child = Split, regardless of how;
+/// a warrior dying = Death regardless of how) so the ticker reads
+/// as "what just happened" rather than a full disassembler trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventKind {
+    /// A warrior's pool dropped to 0 — it's out.
+    Death,
+    /// A warrior's pool grew by one (a SPL that fit).
+    Split,
+    /// The round ended (only one — or zero — survivors).
+    RoundEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Event {
+    pub tick: u64,
+    pub wid: Option<u8>,
+    pub kind: EventKind,
+}
+
 /// Special owner value used in `Player::owners` for cells nobody has
 /// loaded. Mirrors `app::NO_OWNER`.
 pub const NO_OWNER: u8 = u8::MAX;
@@ -80,6 +101,13 @@ pub struct Player {
     last_touched: Vec<u64>,
     /// Baseline `owners` snapshot — what to restore on `restart`.
     initial_owners: Vec<u8>,
+    /// Bounded ring of notable events (deaths, splits, round
+    /// end). Grows in `step_one`; the ticker renders the last
+    /// few. Not snapshotted — scrubbing back silently drops
+    /// old-timeline events because they'd be misleading on
+    /// replay (the events that happen after a seek are the only
+    /// ones that still apply).
+    events: std::collections::VecDeque<Event>,
 }
 
 /// Player mode. `Playing` carries the desired rate in cycles per
@@ -163,7 +191,20 @@ impl Player {
             owners,
             last_touched,
             initial_owners,
+            events: std::collections::VecDeque::with_capacity(64),
         }
+    }
+
+    /// Most recent events, newest-last, capped at the ring size.
+    pub fn events(&self) -> impl Iterator<Item = &Event> {
+        self.events.iter()
+    }
+
+    fn push_event(&mut self, ev: Event) {
+        if self.events.len() == 64 {
+            self.events.pop_front();
+        }
+        self.events.push_back(ev);
     }
 
     pub fn owners(&self) -> &[u8] {
@@ -328,6 +369,7 @@ impl Player {
         // the original forward run would have done at that tick.
         self.next_wid = 0;
         self.last_step_wid = None;
+        self.events.clear();
         self.finished = Self::battle_finished(&self.battle);
         // Drop any snapshot strictly after target — they belong to
         // the old future timeline.
@@ -349,6 +391,7 @@ impl Player {
         self.last_step_wid = None;
         self.owners.copy_from_slice(&self.initial_owners);
         self.last_touched.fill(NEVER_TOUCHED);
+        self.events.clear();
         // Rebuild recording from scratch.
         self.recording = Recording::new(self.recording.capacity());
         self.recording.push(Snapshot {
@@ -396,21 +439,16 @@ impl Player {
             let wid = (self.starter + self.next_wid) % n;
             self.next_wid = (self.next_wid + 1) % n;
             if self.battle.warriors()[wid].is_alive() {
-                // Clear the core's write log so the post-step read
-                // captures exactly this instruction's writes.
-                // Crucially this catches same-value writes (two
-                // imps stomping identical MOV.I on each other)
-                // which a diff-based observer would miss.
+                // Snapshot process count before stepping so we can
+                // tell SPL (pool grew) from DAT (pool shrunk) from
+                // plain continuation.
+                let pool_before = self.battle.warriors()[wid].processes();
+
                 self.battle.core_mut().clear_write_log();
                 let _ = self.battle.step_one(wid);
                 self.current_tick += 1;
                 self.last_step_wid = Some(wid as u8);
 
-                // Update owner/recency attribution from the write
-                // log. Doing this inside Player (rather than in App
-                // via an event buffer) means the data is in scope
-                // for `Recording::push` to snapshot, so seek-back
-                // restores attribution correctly.
                 let writes = self.battle.core().write_log();
                 let now = self.current_tick;
                 let wid8 = wid as u8;
@@ -422,7 +460,27 @@ impl Player {
                     }
                 }
 
+                // Emit events. `step_one` pops then optionally
+                // pushes next PC(s): pool before = N pre-pop.
+                // post-pop pool = N-1, then push(es) bring it up
+                // to N (continuation), N+1 (SPL), or 0 (died).
+                let pool_after = self.battle.warriors()[wid].processes();
+                if pool_after == 0 {
+                    self.push_event(Event { tick: now, wid: Some(wid8), kind: EventKind::Death });
+                } else if pool_after >= pool_before {
+                    // Pre-step pool included the one that just ran.
+                    // pool_after == pool_before means continuation
+                    // (popped 1 and pushed 1); > means SPL pushed a
+                    // second continuation.
+                    if pool_after > pool_before {
+                        self.push_event(Event { tick: now, wid: Some(wid8), kind: EventKind::Split });
+                    }
+                }
+
                 if Self::battle_finished(&self.battle) {
+                    if !self.finished {
+                        self.push_event(Event { tick: now, wid: None, kind: EventKind::RoundEnd });
+                    }
                     self.finished = true;
                 }
                 return;

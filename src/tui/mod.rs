@@ -383,15 +383,16 @@ mod tests {
 
     #[test]
     fn core_grid_fills_area_at_default_terminal() {
-        // 80×24: exactly at MIN_PANEL_TERMINAL (80). Panel=48,
-        // grid fills cols 0..32 of rows 0..22.
+        // 80×24: MIN_PANEL_TERMINAL (80). Panel=48, grid fills
+        // cols 0..32. Body rows 0..21 (1 each for ticker,
+        // scrubber, status).
         let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(200);
         app.refresh();
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
-        for y in 0..22 {
+        for y in 0..21 {
             for x in 0..32 {
                 let sym = buf[(x, y)].symbol();
                 // `▀` = normal half-block; `▓` = cursor cell. Both acceptable.
@@ -406,15 +407,15 @@ mod tests {
     #[test]
     fn narrow_terminal_omits_panel_and_grid_uses_full_width() {
         // Below MIN_PANEL_TERMINAL (80) the panel is dropped; grid
-        // uses the full width. 70×20 → body rows 0..18, scrubber
-        // 18, status 19.
+        // uses the full width. 70×20 → body rows 0..17, ticker 17,
+        // scrubber 18, status 19.
         let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(10);
         app.refresh();
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
-        for y in 0..18 {
+        for y in 0..17 {
             for x in 0..70 {
                 let sym = buf[(x, y)].symbol();
                 assert!(
@@ -427,10 +428,9 @@ mod tests {
 
     #[test]
     fn full_layout_snapshot_at_120x40() {
-        // 120×40: body rows 0..38, scrubber row 38, status row 39.
-        // Right column at x=72..120 (48 wide). Source panel takes
-        // top part, warrior list (2 warriors × 5 rows = 10) at the
-        // bottom.
+        // 120×40: body rows 0..37, ticker 37, scrubber 38, status
+        // 39. Right column at x=72..120 (48 wide). Source panel +
+        // warrior list inside.
         let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(250);
@@ -439,7 +439,7 @@ mod tests {
         let buf = t.backend().buffer().clone();
 
         let mut panel = String::new();
-        for y in 0..38u16 {
+        for y in 0..37u16 {
             for x in 72u16..120 {
                 panel.push_str(buf[(x, y)].symbol());
             }
@@ -474,9 +474,9 @@ mod tests {
     fn ownermap_rows(app: &App) -> String {
         use crate::tui::view::core_grid::GridLayout;
         let core_size = app.player.battle().core().size();
-        // Grid rect: 40 − 1 scrubber − 1 status = 38 chars high.
+        // Grid rect: 40 − 1 ticker − 1 scrubber − 1 status = 37.
         // Width = 120 − 48 panel = 72 chars wide.
-        let area_h = 38u16;
+        let area_h = 37u16;
         let area_w = 72u16;
         let lay = GridLayout::for_area(
             ratatui::layout::Rect::new(0, 0, area_w, area_h),

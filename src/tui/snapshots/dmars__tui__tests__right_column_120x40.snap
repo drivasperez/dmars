@@ -27,7 +27,6 @@ expression: panel.trim_end()
                                                 
                                                 
                                                 
-                                                
 █ imp                                           
 PC 125  pool 1                                  
 MOV.I  $0      $1                               
