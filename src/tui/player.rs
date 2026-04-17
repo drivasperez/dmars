@@ -143,6 +143,12 @@ impl Player {
         self.last_step_wid
     }
 
+    /// Ticks of every retained snapshot in `recording`. For the
+    /// scrubber widget's faint tick overlay.
+    pub fn snapshot_ticks(&self) -> impl Iterator<Item = u64> + '_ {
+        self.recording.ticks()
+    }
+
     /// Consume all buffered [`StepEvent`]s since the last drain.
     /// Ordered by tick. The App calls this each frame to update its
     /// per-cell owner/recency maps with correct attribution.

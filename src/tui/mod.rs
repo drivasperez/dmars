@@ -81,7 +81,7 @@ fn event_loop(
 /// Dispatch a key event to an `Action` and apply it. Unknown keys
 /// fall through silently — the keymap lives in `input::dispatch`.
 fn handle_key(app: &mut App, key: KeyEvent) {
-    if let Some(action) = input::dispatch(key) {
+    if let Some(action) = input::dispatch(key, app.input_mode()) {
         app.apply(action);
     }
 }
@@ -175,17 +175,79 @@ mod tests {
     }
 
     #[test]
+    fn capital_l_jumps_forward_10_percent() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        // max_ticks = 10_000, so 10% = 1000 cycles.
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE));
+        assert_eq!(app.player.current_tick(), 1000);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('H'), KeyModifiers::NONE));
+        assert_eq!(app.player.current_tick(), 0);
+    }
+
+    #[test]
+    fn goto_cycle_flow() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(500);
+        // Enter goto mode: buffer starts empty.
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        assert_eq!(app.input_mode(), crate::tui::input::InputMode::Goto);
+        // Type "100".
+        for c in ['1', '0', '0'] {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(app.goto_buffer(), "100");
+        // Commit.
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.input_mode(), crate::tui::input::InputMode::Normal);
+        assert_eq!(app.player.current_tick(), 100);
+    }
+
+    #[test]
+    fn goto_cancel_does_not_seek() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(500);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        for c in ['1', '0'] {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.input_mode(), crate::tui::input::InputMode::Normal);
+        assert_eq!(app.player.current_tick(), 500);
+    }
+
+    #[test]
+    fn scrubber_renders_into_dedicated_row() {
+        // 80×24 layout: body 22 rows, scrubber 1 row, status 1 row.
+        // The scrubber row (y=22) must contain at least one played
+        // cell (█), the cursor marker (▌), and some future cells (░).
+        let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(2000); // 20% of max_ticks
+        app.refresh();
+        render_once(&mut t, &app);
+        let buf = t.backend().buffer().clone();
+        let scrubber: String = (0..80u16)
+            .map(|x| buf[(x, 22)].symbol().to_string())
+            .collect();
+        assert!(scrubber.contains('█'), "played region missing: {scrubber:?}");
+        assert!(scrubber.contains('▌'), "cursor missing: {scrubber:?}");
+        assert!(scrubber.contains('░'), "future region missing: {scrubber:?}");
+    }
+
+    #[test]
     fn core_grid_fills_area_at_default_terminal() {
-        // 80×24: panel takes the rightmost 32 cols, grid fills cols
-        // 0..48 of the top 23 rows. Every char in the grid region
-        // is a half-block.
+        // 80×24: body is rows 0..22 (22 rows), scrubber row 22,
+        // status row 23. Grid fills cols 0..48 (panel takes 32).
         let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(200);
         app.refresh();
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
-        for y in 0..23 {
+        for y in 0..22 {
             for x in 0..48 {
                 let sym = buf[(x, y)].symbol();
                 assert_eq!(sym, "▀", "non-block char at ({x},{y}): {sym:?}");
@@ -195,15 +257,16 @@ mod tests {
 
     #[test]
     fn narrow_terminal_omits_panel_and_grid_uses_full_width() {
-        // Below MIN_PANEL_TERMINAL (60) the panel is dropped and
-        // the grid uses the full width.
+        // Below MIN_PANEL_TERMINAL (60) the panel is dropped; grid
+        // uses the full width. 50×20 → body rows 0..18, scrubber
+        // 18, status 19.
         let mut t = Terminal::new(TestBackend::new(50, 20)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(10);
         app.refresh();
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
-        for y in 0..19 {
+        for y in 0..18 {
             for x in 0..50 {
                 let sym = buf[(x, y)].symbol();
                 assert_eq!(sym, "▀", "expected half-block at ({x},{y})");
@@ -213,11 +276,8 @@ mod tests {
 
     #[test]
     fn full_layout_snapshot_at_120x40() {
-        // Full UI including warrior panel + status bar. We snapshot
-        // the right 32 cols (the panel) + the bottom row (status).
-        // The core grid is implicitly tested by the ownermap test
-        // below, so no need to re-snapshot the 120×39 half-block
-        // region.
+        // 120×40: body rows 0..38, scrubber row 38, status row 39.
+        // Panel at x=88..120 across the body rows.
         let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(250);
@@ -225,9 +285,8 @@ mod tests {
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
 
-        // Panel region: x in 88..120, y in 0..39.
         let mut panel = String::new();
-        for y in 0..39u16 {
+        for y in 0..38u16 {
             for x in 88u16..120 {
                 panel.push_str(buf[(x, y)].symbol());
             }
@@ -235,7 +294,6 @@ mod tests {
         }
         insta::assert_snapshot!("warrior_panel_120x40", panel.trim_end());
 
-        // Status bar (new, mode-glyph + rate + status).
         let status: String = (0..buf.area().width)
             .map(|x| buf[(x, 39)].symbol().to_string())
             .collect();
@@ -263,9 +321,9 @@ mod tests {
     fn ownermap_rows(app: &App) -> String {
         use crate::tui::view::core_grid::GridLayout;
         let core_size = app.player.battle().core().size();
-        // Grid rect: 40 rows − 1 status line = 39 chars high.
+        // Grid rect: 40 − 1 scrubber − 1 status = 38 chars high.
         // Width = 120 − 32 panel = 88 chars wide.
-        let area_h = 39u16;
+        let area_h = 38u16;
         let area_w = 88u16;
         let lay = GridLayout::for_area(
             ratatui::layout::Rect::new(0, 0, area_w, area_h),

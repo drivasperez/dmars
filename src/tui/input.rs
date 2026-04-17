@@ -6,7 +6,7 @@
 //! future `:`-command-palette input would dispatch too.
 //!
 //! Keymap (vim-ish, per project plan):
-//!   q / Esc           Quit
+//!   q / Esc           Quit (or cancel goto)
 //!   Ctrl-C            Quit
 //!   Space / p         Toggle play
 //!   .                 Step forward 1
@@ -16,11 +16,23 @@
 //!   ]                 Speed up (next rung on the rate ladder)
 //!   [                 Speed down
 //!   r                 Restart round
+//!   L / H             Jump forward / backward 10% of timeline
+//!   g                 Begin goto-cycle prompt (then digits + Enter)
 //!
-//! Nothing captures scroll / mouse / focus events yet — those are
-//! M6/M7 additions.
+//! Goto-cycle mode is a small modal state on `App`. While active,
+//! digit keys append to a buffer, Enter commits, Esc cancels; other
+//! keys are swallowed. The dispatcher is stateless, so the caller
+//! passes its current `InputMode` and we return actions for either.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InputMode {
+    #[default]
+    Normal,
+    /// User pressed `g` and is typing a target cycle number.
+    Goto,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -31,12 +43,32 @@ pub enum Action {
     SpeedUp,
     SpeedDown,
     Restart,
+    /// Jump by a signed fraction of max_ticks, expressed as
+    /// percent points. `+10` = forward 10%; `-10` = back 10%.
+    JumpPercent(i8),
+    /// Enter goto-cycle input mode.
+    BeginGoto,
+    /// While in goto mode, append a digit to the current buffer.
+    GotoDigit(char),
+    /// Delete the last digit (backspace) while in goto mode.
+    GotoBackspace,
+    /// Apply the buffered target cycle and return to Normal mode.
+    GotoCommit,
+    /// Leave goto mode without seeking.
+    GotoCancel,
 }
 
-pub fn dispatch(key: KeyEvent) -> Option<Action> {
+pub fn dispatch(key: KeyEvent, mode: InputMode) -> Option<Action> {
     if key.kind != KeyEventKind::Press {
         return None;
     }
+    match mode {
+        InputMode::Normal => dispatch_normal(key),
+        InputMode::Goto => dispatch_goto(key),
+    }
+}
+
+fn dispatch_normal(key: KeyEvent) -> Option<Action> {
     match (key.code, key.modifiers) {
         (KeyCode::Char('q'), _) | (KeyCode::Esc, _) => Some(Action::Quit),
         (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
@@ -48,6 +80,22 @@ pub fn dispatch(key: KeyEvent) -> Option<Action> {
         (KeyCode::Char(']'), _) => Some(Action::SpeedUp),
         (KeyCode::Char('['), _) => Some(Action::SpeedDown),
         (KeyCode::Char('r'), _) => Some(Action::Restart),
+        (KeyCode::Char('L'), _) => Some(Action::JumpPercent(10)),
+        (KeyCode::Char('H'), _) => Some(Action::JumpPercent(-10)),
+        (KeyCode::Char('g'), _) => Some(Action::BeginGoto),
+        _ => None,
+    }
+}
+
+fn dispatch_goto(key: KeyEvent) -> Option<Action> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, _) => Some(Action::GotoCancel),
+        (KeyCode::Enter, _) => Some(Action::GotoCommit),
+        (KeyCode::Backspace, _) => Some(Action::GotoBackspace),
+        (KeyCode::Char(c), _) if c.is_ascii_digit() => Some(Action::GotoDigit(c)),
+        // `q` quits even in goto mode so the user is never trapped.
+        (KeyCode::Char('q'), _) => Some(Action::Quit),
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
         _ => None,
     }
 }
@@ -64,63 +112,80 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::SHIFT)
     }
 
+    fn normal(key: KeyEvent) -> Option<Action> {
+        dispatch(key, InputMode::Normal)
+    }
+
+    fn goto(key: KeyEvent) -> Option<Action> {
+        dispatch(key, InputMode::Goto)
+    }
+
     #[test]
     fn quit_bindings() {
-        assert_eq!(dispatch(k(KeyCode::Char('q'))), Some(Action::Quit));
-        assert_eq!(dispatch(k(KeyCode::Esc)), Some(Action::Quit));
+        assert_eq!(normal(k(KeyCode::Char('q'))), Some(Action::Quit));
+        assert_eq!(normal(k(KeyCode::Esc)), Some(Action::Quit));
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(dispatch(ctrl_c), Some(Action::Quit));
+        assert_eq!(normal(ctrl_c), Some(Action::Quit));
     }
 
     #[test]
     fn play_pause_bindings() {
-        assert_eq!(dispatch(k(KeyCode::Char(' '))), Some(Action::TogglePlay));
-        assert_eq!(dispatch(k(KeyCode::Char('p'))), Some(Action::TogglePlay));
+        assert_eq!(normal(k(KeyCode::Char(' '))), Some(Action::TogglePlay));
+        assert_eq!(normal(k(KeyCode::Char('p'))), Some(Action::TogglePlay));
     }
 
     #[test]
     fn step_bindings() {
-        assert_eq!(dispatch(k(KeyCode::Char('.'))), Some(Action::StepForward(1)));
-        assert_eq!(dispatch(k(KeyCode::Char(','))), Some(Action::StepBackward(1)));
-        // > and < arrive as shift+./, from most terminals, but
-        // crossterm also maps them as Char('>') / Char('<'). Cover
-        // both spellings.
-        assert_eq!(
-            dispatch(k(KeyCode::Char('>'))),
-            Some(Action::StepForward(10))
-        );
-        assert_eq!(
-            dispatch(k(KeyCode::Char('<'))),
-            Some(Action::StepBackward(10))
-        );
-        assert_eq!(
-            dispatch(shift(KeyCode::Char('>'))),
-            Some(Action::StepForward(10))
-        );
+        assert_eq!(normal(k(KeyCode::Char('.'))), Some(Action::StepForward(1)));
+        assert_eq!(normal(k(KeyCode::Char(','))), Some(Action::StepBackward(1)));
+        assert_eq!(normal(k(KeyCode::Char('>'))), Some(Action::StepForward(10)));
+        assert_eq!(normal(k(KeyCode::Char('<'))), Some(Action::StepBackward(10)));
+        assert_eq!(normal(shift(KeyCode::Char('>'))), Some(Action::StepForward(10)));
     }
 
     #[test]
     fn speed_bindings() {
-        assert_eq!(dispatch(k(KeyCode::Char(']'))), Some(Action::SpeedUp));
-        assert_eq!(dispatch(k(KeyCode::Char('['))), Some(Action::SpeedDown));
+        assert_eq!(normal(k(KeyCode::Char(']'))), Some(Action::SpeedUp));
+        assert_eq!(normal(k(KeyCode::Char('['))), Some(Action::SpeedDown));
     }
 
     #[test]
     fn restart_binding() {
-        assert_eq!(dispatch(k(KeyCode::Char('r'))), Some(Action::Restart));
+        assert_eq!(normal(k(KeyCode::Char('r'))), Some(Action::Restart));
+    }
+
+    #[test]
+    fn jump_percent_bindings() {
+        assert_eq!(normal(k(KeyCode::Char('L'))), Some(Action::JumpPercent(10)));
+        assert_eq!(normal(k(KeyCode::Char('H'))), Some(Action::JumpPercent(-10)));
+    }
+
+    #[test]
+    fn goto_begin_and_digit_flow() {
+        assert_eq!(normal(k(KeyCode::Char('g'))), Some(Action::BeginGoto));
+        assert_eq!(goto(k(KeyCode::Char('1'))), Some(Action::GotoDigit('1')));
+        assert_eq!(goto(k(KeyCode::Char('0'))), Some(Action::GotoDigit('0')));
+        assert_eq!(goto(k(KeyCode::Backspace)), Some(Action::GotoBackspace));
+        assert_eq!(goto(k(KeyCode::Enter)), Some(Action::GotoCommit));
+        assert_eq!(goto(k(KeyCode::Esc)), Some(Action::GotoCancel));
+        // Non-digits are swallowed; no spurious actions.
+        assert_eq!(goto(k(KeyCode::Char('x'))), None);
+        assert_eq!(goto(k(KeyCode::Char(' '))), None);
+        // But quit escapes even from goto mode.
+        assert_eq!(goto(k(KeyCode::Char('q'))), Some(Action::Quit));
     }
 
     #[test]
     fn key_release_ignored() {
         let mut ev = k(KeyCode::Char('q'));
         ev.kind = KeyEventKind::Release;
-        assert_eq!(dispatch(ev), None);
+        assert_eq!(normal(ev), None);
     }
 
     #[test]
     fn unhandled_keys_return_none() {
-        assert_eq!(dispatch(k(KeyCode::Char('z'))), None);
-        assert_eq!(dispatch(k(KeyCode::Char('Z'))), None);
-        assert_eq!(dispatch(k(KeyCode::F(1))), None);
+        assert_eq!(normal(k(KeyCode::Char('z'))), None);
+        assert_eq!(normal(k(KeyCode::Char('Z'))), None);
+        assert_eq!(normal(k(KeyCode::F(1))), None);
     }
 }

@@ -5,6 +5,7 @@
 //! what ratatui itself maintains.
 
 pub mod core_grid;
+pub mod scrubber;
 pub mod warrior_panel;
 
 use ratatui::Frame;
@@ -14,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::app::App;
+use super::input::InputMode;
 use super::player::Mode;
 use core_grid::CoreGrid;
 
@@ -48,10 +50,15 @@ pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
     let outer = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1)])
+        .constraints([
+            Constraint::Min(0),     // body (grid + panel)
+            Constraint::Length(1),  // scrubber
+            Constraint::Length(1),  // status bar
+        ])
         .split(area);
     let body = outer[0];
-    let status = outer[1];
+    let scrubber_area = outer[1];
+    let status = outer[2];
 
     if body.width >= MIN_PANEL_TERMINAL {
         let cols = Layout::default()
@@ -64,6 +71,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         frame.render_widget(CoreGrid::new(app), body);
     }
 
+    frame.render_widget(scrubber::Scrubber::new(app), scrubber_area);
     render_status_line(frame, status, app);
 }
 
@@ -90,6 +98,19 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
         }
     };
 
+    // Goto mode takes over the keybinding hint with an input
+    // prompt. Blinking isn't available cross-terminal so we just
+    // surround the buffer in markers.
+    let trailing = match app.input_mode() {
+        InputMode::Goto => (
+            format!("goto: {}_  (enter=commit  esc=cancel)", app.goto_buffer()),
+            Style::default().fg(Color::Yellow),
+        ),
+        InputMode::Normal => (
+            "space play  , . step  [ ] speed  H L jump10%  g goto  r restart  q quit".into(),
+            Style::default().fg(Color::DarkGray),
+        ),
+    };
     let text = Line::from(vec![
         Span::styled(mode_glyph, mode_style),
         Span::raw(" "),
@@ -103,10 +124,7 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(Color::DarkGray),
         ),
         Span::styled(state_text, Style::default().fg(state_color)),
-        Span::styled(
-            "space play  , . step  [ ] speed  r restart  q quit",
-            Style::default().fg(Color::DarkGray),
-        ),
+        Span::styled(trailing.0, trailing.1),
     ]);
     frame.render_widget(Paragraph::new(text), area);
 }

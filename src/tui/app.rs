@@ -4,7 +4,7 @@
 //! keystrokes to `Player` methods via actions defined in `super::input`
 //! (added in M4.1).
 
-use super::input::Action;
+use super::input::{Action, InputMode};
 use super::player::Player;
 
 /// Special owner value meaning "no warrior has claimed this cell".
@@ -40,6 +40,11 @@ pub struct App {
     /// Index into `RATE_LADDER`. Persists across pause/resume so
     /// pressing space resumes at the rate the user last chose.
     rate_index: usize,
+    /// Current input mode — normal vs. mid-way through a modal prompt
+    /// (right now only `Goto` for `g<N><enter>`).
+    input_mode: InputMode,
+    /// Buffered digits while `input_mode == Goto`.
+    goto_buffer: String,
 }
 
 impl App {
@@ -60,11 +65,25 @@ impl App {
             last_touched: vec![0; core_size],
             last_refresh_tick: 0,
             rate_index: DEFAULT_RATE_INDEX,
+            input_mode: InputMode::default(),
+            goto_buffer: String::new(),
         }
+    }
+
+    pub fn input_mode(&self) -> InputMode {
+        self.input_mode
+    }
+
+    pub fn goto_buffer(&self) -> &str {
+        &self.goto_buffer
     }
 
     pub fn current_rate(&self) -> f64 {
         RATE_LADDER[self.rate_index]
+    }
+
+    pub fn snapshot_ticks_iter(&self) -> impl Iterator<Item = u64> + '_ {
+        self.player.snapshot_ticks()
     }
 
     /// Apply one `Action`, mutating player + app state as needed.
@@ -106,6 +125,37 @@ impl App {
             }
             Action::Restart => {
                 self.player.restart();
+            }
+            Action::JumpPercent(pct) => {
+                self.player.pause();
+                let delta = (self.player.max_ticks() as i128 * pct as i128 / 100) as i64;
+                let cur = self.player.current_tick() as i64;
+                let target = (cur + delta).max(0) as u64;
+                self.player.seek(target);
+            }
+            Action::BeginGoto => {
+                self.player.pause();
+                self.input_mode = InputMode::Goto;
+                self.goto_buffer.clear();
+            }
+            Action::GotoDigit(c) => {
+                if self.goto_buffer.len() < 12 {
+                    self.goto_buffer.push(c);
+                }
+            }
+            Action::GotoBackspace => {
+                self.goto_buffer.pop();
+            }
+            Action::GotoCommit => {
+                if let Ok(target) = self.goto_buffer.parse::<u64>() {
+                    self.player.seek(target);
+                }
+                self.input_mode = InputMode::Normal;
+                self.goto_buffer.clear();
+            }
+            Action::GotoCancel => {
+                self.input_mode = InputMode::Normal;
+                self.goto_buffer.clear();
             }
         }
     }
