@@ -146,10 +146,20 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
             format!("goto: {}_  (enter=commit  esc=cancel)", app.goto_buffer()),
             Style::default().fg(Color::Yellow),
         ),
-        InputMode::Normal => (
-            "space play  , . step  H L jump10%  hjkl cursor  enter inspect  tab focus  r restart  q quit".into(),
-            Style::default().fg(Color::DarkGray),
+        InputMode::Palette => (
+            format!(":{}_  (enter=run  esc=cancel)", app.palette_buffer()),
+            Style::default().fg(Color::Cyan),
         ),
+        InputMode::Normal => {
+            if let Some(msg) = app.palette_feedback() {
+                (msg.to_string(), Style::default().fg(Color::Red))
+            } else {
+                (
+                    ": palette  space play  , . step  H L jump10%  hjkl cursor  enter inspect  tab focus  q quit".into(),
+                    Style::default().fg(Color::DarkGray),
+                )
+            }
+        }
     };
     let text = Line::from(vec![
         Span::styled(mode_glyph, mode_style),

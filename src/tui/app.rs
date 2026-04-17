@@ -58,6 +58,12 @@ pub struct App {
     input_mode: InputMode,
     /// Buffered digits while `input_mode == Goto`.
     goto_buffer: String,
+    /// Buffered command while `input_mode == Palette`. Starts
+    /// empty on `:`; commit parses and dispatches.
+    palette_buffer: String,
+    /// Most recent palette status message ("goto: unknown") — shown
+    /// above the status bar briefly. `None` if no pending feedback.
+    palette_feedback: Option<String>,
     /// Parallel to `player.battle().warriors()`. Populated via
     /// [`App::with_sources`]; empty if the caller didn't provide
     /// sources (the source panel then shows a placeholder).
@@ -98,6 +104,8 @@ impl App {
             rate_index: DEFAULT_RATE_INDEX,
             input_mode: InputMode::default(),
             goto_buffer: String::new(),
+            palette_buffer: String::new(),
+            palette_feedback: None,
             sources: Vec::new(),
             focus_wid: 0,
             last_source_line: vec![None; n_warriors],
@@ -171,6 +179,14 @@ impl App {
 
     pub fn goto_buffer(&self) -> &str {
         &self.goto_buffer
+    }
+
+    pub fn palette_buffer(&self) -> &str {
+        &self.palette_buffer
+    }
+
+    pub fn palette_feedback(&self) -> Option<&str> {
+        self.palette_feedback.as_deref()
     }
 
     pub fn current_rate(&self) -> f64 {
@@ -283,17 +299,94 @@ impl App {
                 self.inspect_open = true;
             }
             Action::Escape => {
-                // Context-dependent close: inspector > goto prompt
-                // > quit. Users can always `q` for an unambiguous
-                // exit.
+                // Context-dependent close: inspector > palette >
+                // goto prompt > quit. `q` is the unambiguous exit.
                 if self.inspect_open {
                     self.inspect_open = false;
+                } else if self.input_mode == InputMode::Palette {
+                    self.cancel_palette();
                 } else if self.input_mode == InputMode::Goto {
                     self.input_mode = InputMode::Normal;
                     self.goto_buffer.clear();
                 } else {
                     self.should_quit = true;
                 }
+            }
+            Action::BeginPalette => {
+                self.player.pause();
+                self.input_mode = InputMode::Palette;
+                self.palette_buffer.clear();
+                self.palette_feedback = None;
+            }
+            Action::PaletteChar(c) => {
+                if self.palette_buffer.len() < 128 {
+                    self.palette_buffer.push(c);
+                }
+            }
+            Action::PaletteBackspace => {
+                self.palette_buffer.pop();
+            }
+            Action::PaletteCommit => {
+                let cmd = std::mem::take(&mut self.palette_buffer);
+                self.input_mode = InputMode::Normal;
+                self.dispatch_palette_cmd(&cmd);
+            }
+            Action::PaletteCancel => {
+                self.cancel_palette();
+            }
+        }
+    }
+
+    fn cancel_palette(&mut self) {
+        self.input_mode = InputMode::Normal;
+        self.palette_buffer.clear();
+        self.palette_feedback = None;
+    }
+
+    /// Parse & execute a palette command. Sets
+    /// `palette_feedback` with a user-readable error on bad input.
+    /// Recognised syntax (leading `:` is stripped by `BeginPalette`
+    /// convention — the dispatcher strips one if present so both
+    /// `goto 5` and `:goto 5` work):
+    ///
+    ///   goto N    | g N    seek to cycle N
+    ///   focus N   | f N    focus warrior id N
+    ///   restart   | r      restart round
+    ///   quit      | q      exit
+    fn dispatch_palette_cmd(&mut self, raw: &str) {
+        let cmd = raw.trim().trim_start_matches(':').trim();
+        if cmd.is_empty() {
+            return;
+        }
+        let mut parts = cmd.split_whitespace();
+        let head = parts.next().unwrap_or("");
+        let args: Vec<&str> = parts.collect();
+        match (head, args.as_slice()) {
+            ("goto" | "g", [n]) => match n.parse::<u64>() {
+                Ok(t) => self.player.seek(t),
+                Err(_) => self.palette_feedback = Some(format!("goto: not a number: {n}")),
+            },
+            ("goto" | "g", _) => {
+                self.palette_feedback = Some("usage: goto <cycle>".into());
+            }
+            ("focus" | "f", [n]) => match n.parse::<usize>() {
+                Ok(wid) if wid < self.player.battle().warriors().len() => {
+                    self.focus_wid = wid;
+                }
+                Ok(wid) => {
+                    self.palette_feedback = Some(format!("focus: no warrior {wid}"));
+                }
+                Err(_) => {
+                    self.palette_feedback = Some(format!("focus: not a number: {n}"));
+                }
+            },
+            ("focus" | "f", _) => {
+                self.palette_feedback = Some("usage: focus <warrior-id>".into());
+            }
+            ("restart" | "r", []) => self.apply(Action::Restart),
+            ("quit" | "q", []) => self.should_quit = true,
+            _ => {
+                self.palette_feedback = Some(format!("unknown: {cmd}"));
             }
         }
     }

@@ -262,6 +262,62 @@ mod tests {
     }
 
     #[test]
+    fn palette_goto_command_seeks() {
+        use crate::tui::input::InputMode;
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(500);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        assert_eq!(app.input_mode(), InputMode::Palette);
+        for c in "goto 120".chars() {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(app.palette_buffer(), "goto 120");
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.input_mode(), InputMode::Normal);
+        assert_eq!(app.player.current_tick(), 120);
+    }
+
+    #[test]
+    fn palette_focus_command_switches_warrior() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        assert_eq!(app.focus_wid(), 0);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        for c in "focus 1".chars() {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.focus_wid(), 1);
+    }
+
+    #[test]
+    fn palette_unknown_command_shows_feedback() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        for c in "wat".chars() {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.palette_feedback().unwrap_or("").contains("unknown"));
+    }
+
+    #[test]
+    fn palette_esc_cancels_without_side_effect() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        app.player.step_forward(100);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        for c in "goto 999".chars() {
+            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.player.current_tick(), 100);
+        assert_eq!(app.palette_buffer(), "");
+    }
+
+    #[test]
     fn enter_reveals_cursor_and_opens_inspector() {
         // Enter must work from a cold start: reveal the cursor at
         // addr 0 and open the inspector.

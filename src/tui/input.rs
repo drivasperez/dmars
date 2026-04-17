@@ -32,6 +32,8 @@ pub enum InputMode {
     Normal,
     /// User pressed `g` and is typing a target cycle number.
     Goto,
+    /// User pressed `:` and is typing a palette command.
+    Palette,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,8 +68,17 @@ pub enum Action {
     /// Open the inspector popover for the cell under the cursor.
     OpenInspector,
     /// Generic "back out" (Esc). App decides what to close based on
-    /// current state (inspector > goto prompt > quit).
+    /// current state (inspector > palette > goto > quit).
     Escape,
+    /// Enter the palette (`:`).
+    BeginPalette,
+    /// Append a character to the palette buffer. Letters, digits,
+    /// spaces — we accept printable ASCII and let the command
+    /// parser reject garbage on commit.
+    PaletteChar(char),
+    PaletteBackspace,
+    PaletteCommit,
+    PaletteCancel,
 }
 
 pub fn dispatch(key: KeyEvent, mode: InputMode) -> Option<Action> {
@@ -77,6 +88,7 @@ pub fn dispatch(key: KeyEvent, mode: InputMode) -> Option<Action> {
     match mode {
         InputMode::Normal => dispatch_normal(key),
         InputMode::Goto => dispatch_goto(key),
+        InputMode::Palette => dispatch_palette(key),
     }
 }
 
@@ -110,6 +122,20 @@ fn dispatch_normal(key: KeyEvent) -> Option<Action> {
             Some(Action::MoveCursor { dx: 0, dy: 1 })
         }
         (KeyCode::Enter, _) => Some(Action::OpenInspector),
+        (KeyCode::Char(':'), _) => Some(Action::BeginPalette),
+        _ => None,
+    }
+}
+
+fn dispatch_palette(key: KeyEvent) -> Option<Action> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, _) => Some(Action::PaletteCancel),
+        (KeyCode::Enter, _) => Some(Action::PaletteCommit),
+        (KeyCode::Backspace, _) => Some(Action::PaletteBackspace),
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
+        (KeyCode::Char(c), _) if c.is_ascii() && !c.is_ascii_control() => {
+            Some(Action::PaletteChar(c))
+        }
         _ => None,
     }
 }
