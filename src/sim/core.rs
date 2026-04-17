@@ -5,16 +5,40 @@
 use crate::asm::listing::{ListingOutput, OrgTarget};
 use crate::sim::cell::{Cell, CellDecodeError, cell_from_instruction};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Core {
     cells: Vec<Cell>,
+    /// Append-only log of addresses written via `set`. Not part of
+    /// simulation semantics — it exists so the TUI's per-step
+    /// attribution can see writes that don't change the bit pattern
+    /// (two imps writing the identical MOV.I over each other's
+    /// cells would otherwise look like no-ops to a diff-based
+    /// observer). Clear it between the intervals you care about
+    /// via [`Core::clear_write_log`]; headless sim paths don't
+    /// read it, so the only cost is a single `Vec::push` per write.
+    /// At 25 kcps with ~2 writes/step that's ~50 k pushes/sec ≈
+    /// negligible.
+    write_log: Vec<u32>,
 }
+
+// Two `Core`s are equal iff their cell arrays are. The `write_log`
+// is a transient observation buffer — it diverges between clones
+// that live through different code paths (e.g. a Recording snapshot
+// vs. a Battle that went on to replay), but the simulation state
+// those represent is identical, so equality has to ignore it.
+impl PartialEq for Core {
+    fn eq(&self, other: &Self) -> bool {
+        self.cells == other.cells
+    }
+}
+impl Eq for Core {}
 
 impl Core {
     pub fn new(core_size: usize) -> Self {
         assert!(core_size > 0, "core_size must be positive");
         Self {
             cells: vec![Cell::INITIAL; core_size],
+            write_log: Vec::with_capacity(8),
         }
     }
 
@@ -34,6 +58,22 @@ impl Core {
     #[inline]
     pub fn set(&mut self, addr: u32, cell: Cell) {
         self.cells[addr as usize] = cell;
+        self.write_log.push(addr);
+    }
+
+    /// Addresses written since the last `clear_write_log` (or since
+    /// construction). Order = chronological per the calls to `set`;
+    /// duplicates are possible (the same cell can be written twice
+    /// in one step via pre-dec / post-inc + destination).
+    pub fn write_log(&self) -> &[u32] {
+        &self.write_log
+    }
+
+    /// Reset the write log. The TUI's Player calls this before each
+    /// `step_one` so the following read captures exactly one
+    /// instruction's worth of writes.
+    pub fn clear_write_log(&mut self) {
+        self.write_log.clear();
     }
 
     /// Load a warrior at `position`. Returns the warrior's starting PC
@@ -136,5 +176,45 @@ mod tests {
         let listing = assemble("MOV.I $0, $1\nMOV.I $0, $1\nMOV.I $0, $1\nEND\n").unwrap();
         let mut core = Core::new(8000);
         assert!(matches!(core.load(&listing, 0, 2), Err(LoadError::TooLong { .. })));
+    }
+
+    /// Regression: the TUI uses `write_log` to attribute cell
+    /// ownership. A `set` that happens to write the same bit pattern
+    /// that was already there (e.g. two imps stomping identical
+    /// `MOV.I $0, $1` over each other's trail) must still be
+    /// recorded — a diff-based observer would miss it. This was a
+    /// real bug caught during M4 visual testing.
+    #[test]
+    fn set_identical_value_still_logs_the_write() {
+        let mut core = Core::new(16);
+        let cell = Cell::INITIAL;
+        core.set(5, cell);
+        core.set(5, cell); // same bit pattern
+        core.set(5, cell); // again
+        assert_eq!(core.write_log(), &[5, 5, 5]);
+    }
+
+    #[test]
+    fn clear_write_log_resets_but_keeps_cells() {
+        let mut core = Core::new(16);
+        core.set(3, Cell::INITIAL);
+        assert_eq!(core.write_log(), &[3]);
+        core.clear_write_log();
+        assert!(core.write_log().is_empty());
+        assert_eq!(core.get(3), Cell::INITIAL);
+    }
+
+    #[test]
+    fn write_log_ignored_by_equality() {
+        // Two cores with the same cells but different write-log
+        // histories must compare equal — the property test relies
+        // on this for replay equivalence.
+        let mut a = Core::new(16);
+        let b = Core::new(16);
+        a.set(2, Cell::INITIAL);
+        a.set(2, Cell::INITIAL);
+        assert_eq!(a.write_log(), &[2, 2]);
+        assert!(b.write_log().is_empty());
+        assert_eq!(a, b);
     }
 }

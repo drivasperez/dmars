@@ -90,6 +90,14 @@ impl Battle {
         &self.core
     }
 
+    /// Mutable access to the core. Intended for bookkeeping that
+    /// sits beside execution — e.g. the TUI clears the core's
+    /// write log between steps via `core_mut().clear_write_log()`.
+    /// Headless `run` paths don't need this.
+    pub fn core_mut(&mut self) -> &mut Core {
+        &mut self.core
+    }
+
     pub fn warriors(&self) -> &[Warrior] {
         &self.warriors
     }

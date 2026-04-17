@@ -26,7 +26,7 @@
 
 use std::time::Duration;
 
-use crate::sim::{Battle, Cell};
+use crate::sim::Battle;
 
 use super::recording::{Recording, Snapshot};
 
@@ -76,10 +76,6 @@ pub struct Player {
     /// Populated by `step_one`; cleared by `seek`/`restart` because
     /// those invalidate attribution for the old timeline.
     pending_events: Vec<StepEvent>,
-    /// Scratch buffer used by `step_one` to snapshot the core
-    /// before executing so we can diff out which cells changed.
-    /// Allocated once, reused every step.
-    step_diff_scratch: Vec<Cell>,
 }
 
 /// Player mode. `Playing` carries the desired rate in cycles per
@@ -127,7 +123,6 @@ impl Player {
         let mut recording = Recording::new(ring_capacity);
         recording.push(Snapshot { tick: 0, battle: battle.clone() });
         let finished = Self::battle_finished(&battle);
-        let core_size = battle.core().size();
         Self {
             initial,
             battle,
@@ -141,7 +136,6 @@ impl Player {
             finished,
             last_step_wid: None,
             pending_events: Vec::new(),
-            step_diff_scratch: vec![Cell::INITIAL; core_size],
         }
     }
 
@@ -348,26 +342,17 @@ impl Player {
             let wid = (self.starter + self.next_wid) % n;
             self.next_wid = (self.next_wid + 1) % n;
             if self.battle.warriors()[wid].is_alive() {
-                // Snapshot core, step, diff. Bounded O(core_size)
-                // per step — at 25k cps × 8000-cell core that's ~5%
-                // CPU, comfortably within budget for a TUI.
-                self.step_diff_scratch
-                    .copy_from_slice(self.battle.core().cells());
+                // Clear the core's write log so the post-step read
+                // captures exactly this instruction's writes.
+                // Crucially this catches same-value writes (two
+                // imps stomping identical MOV.I on each other)
+                // which a diff-based observer would miss.
+                self.battle.core_mut().clear_write_log();
                 let _ = self.battle.step_one(wid);
                 self.current_tick += 1;
                 self.last_step_wid = Some(wid as u8);
 
-                let mut writes = Vec::new();
-                for (addr, (before, after)) in self
-                    .step_diff_scratch
-                    .iter()
-                    .zip(self.battle.core().cells().iter())
-                    .enumerate()
-                {
-                    if before != after {
-                        writes.push(addr as u32);
-                    }
-                }
+                let writes: Vec<u32> = self.battle.core().write_log().to_vec();
                 if !writes.is_empty() {
                     self.pending_events.push(StepEvent {
                         tick: self.current_tick,
@@ -559,6 +544,52 @@ mod tests {
         // Advance until finished.
         p.step_forward(10);
         assert!(p.is_finished());
+    }
+
+    /// Regression for the two-imps-crossing bug: when warrior 1
+    /// writes the identical MOV.I into a cell warrior 0 already
+    /// owns (or vice versa), the `StepEvent` must still be emitted
+    /// with warrior 1 as the writer. Without this, ownership
+    /// attribution "sticks" on whichever warrior reached the cell
+    /// first — the exact symptom the user reported.
+    #[test]
+    fn two_imps_crossing_emit_events_for_same_value_writes() {
+        let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
+        let mut b = Battle::new(8000, 1000, 64);
+        b.load(Some("imp1".into()), &imp, 0, 100).unwrap();
+        // Place imp2 only 10 cells ahead so imp1 overruns imp2's
+        // trail quickly. imp2 runs first in each cycle (wid=1 after
+        // wid=0 in round-robin), so by the time imp1 has moved
+        // 20 cells it's writing into cells imp2 already covered.
+        b.load(Some("imp2".into()), &imp, 10, 100).unwrap();
+        let mut p = Player::new(b, 0, 10_000, 128, 32);
+        p.step_forward(100);
+        let events = p.drain_step_events();
+        assert!(!events.is_empty());
+
+        // At least one event from each warrior.
+        let wid0_events = events.iter().filter(|e| e.wid == 0).count();
+        let wid1_events = events.iter().filter(|e| e.wid == 1).count();
+        assert!(wid0_events > 0, "no events for warrior 0");
+        assert!(wid1_events > 0, "no events for warrior 1");
+
+        // And at least one address appears in events from *both*
+        // warriors — proof that the second writer's event was
+        // emitted even though the cell already held an identical
+        // MOV.I from the first.
+        use std::collections::HashSet;
+        let mut wid0_addrs: HashSet<u32> = HashSet::new();
+        let mut wid1_addrs: HashSet<u32> = HashSet::new();
+        for e in &events {
+            let set = if e.wid == 0 { &mut wid0_addrs } else { &mut wid1_addrs };
+            set.extend(e.writes.iter().copied());
+        }
+        let shared = wid0_addrs.intersection(&wid1_addrs).count();
+        assert!(
+            shared > 0,
+            "no addresses written by both warriors — same-value \
+             writes are being silently dropped. wid0={wid0_addrs:?} wid1={wid1_addrs:?}"
+        );
     }
 
     #[test]

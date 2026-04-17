@@ -261,7 +261,6 @@ mod tests {
     /// Uses the same half-block layout the renderer does so the
     /// snapshot dimensions match what the user would see.
     fn ownermap_rows(app: &App) -> String {
-        use crate::tui::app::NO_OWNER;
         use crate::tui::view::core_grid::GridLayout;
         let core_size = app.player.battle().core().size();
         // Grid rect: 40 rows − 1 status line = 39 chars high.
