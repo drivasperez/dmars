@@ -107,35 +107,36 @@ impl Widget for CoreGrid<'_> {
 
         let cursor_addr = self.app.cursor_addr() as usize;
         let start_y = area.y + layout.y_offset;
+        // Bright magenta stays clearly distinct from the Okabe–Ito
+        // warrior palette (orange / blue / green / yellow / …) and
+        // from the `Color::White` used for an executing cell, so
+        // the cursor reads as "UI chrome" rather than a new
+        // warrior or a hot exec pointer.
+        const CURSOR_COLOR: ratatui::style::Color = ratatui::style::Color::Rgb(255, 80, 210);
         for cy in 0..layout.char_rows {
             for cx in 0..layout.cols {
                 // Two simulator cells per terminal cell.
                 let top_addr = (cy as usize * 2) * layout.cols as usize + cx as usize;
                 let bot_addr = top_addr + layout.cols as usize;
-                let (fg, bg) = (
-                    color_for(top_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]),
-                    color_for(bot_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]),
-                );
-                let mut style = Style::default().fg(fg).bg(bg);
-                // Cursor: invert the affected half-cell by
-                // swapping fg/bg and bumping the other half to a
-                // subtle reverse so the pair stays legible.
-                let mut sym = "▀";
-                if cursor_addr == top_addr || cursor_addr == bot_addr {
-                    use ratatui::style::{Color, Modifier};
-                    style = style.add_modifier(Modifier::REVERSED);
-                    // The reversed modifier on a half-block swaps
-                    // fg/bg. Bias the "other" half back down so
-                    // the cursor cell stands out. We pick a
-                    // thin-bar symbol that shows clearly on any
-                    // color.
-                    sym = "▓";
-                    // Use white as a contrast accent.
-                    style = style.fg(Color::White);
+                let mut fg = color_for(top_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]);
+                let mut bg = color_for(bot_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]);
+
+                // The `▀` half-block renders fg as the top pixel,
+                // bg as the bottom pixel, so the cursor highlight
+                // only touches the half that corresponds to its
+                // address — press j once and you see the cursor
+                // jump from the top half to the bottom half of
+                // the same character, which is what the user
+                // expects at 2 cells per char.
+                if cursor_addr == top_addr {
+                    fg = CURSOR_COLOR;
+                } else if cursor_addr == bot_addr {
+                    bg = CURSOR_COLOR;
                 }
+
                 let cell = &mut buf[(area.x + cx, start_y + cy)];
-                cell.set_symbol(sym);
-                cell.set_style(style);
+                cell.set_symbol("▀");
+                cell.set_style(Style::default().fg(fg).bg(bg));
             }
         }
     }
