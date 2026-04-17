@@ -58,6 +58,16 @@ pub enum Action {
     GotoCancel,
     /// Cycle focus to the next warrior (Tab).
     CycleFocus,
+    /// Move the cell cursor by `(dx, dy)` in grid coordinates.
+    /// `dx = ±1` = one cell horizontally; `dy = ±1` = one grid row
+    /// (the grid cell below / above the current one — distance
+    /// depends on the current `cols` which the caller tracks).
+    MoveCursor { dx: i32, dy: i32 },
+    /// Open the inspector popover for the cell under the cursor.
+    OpenInspector,
+    /// Generic "back out" (Esc). App decides what to close based on
+    /// current state (inspector > goto prompt > quit).
+    Escape,
 }
 
 pub fn dispatch(key: KeyEvent, mode: InputMode) -> Option<Action> {
@@ -72,7 +82,8 @@ pub fn dispatch(key: KeyEvent, mode: InputMode) -> Option<Action> {
 
 fn dispatch_normal(key: KeyEvent) -> Option<Action> {
     match (key.code, key.modifiers) {
-        (KeyCode::Char('q'), _) | (KeyCode::Esc, _) => Some(Action::Quit),
+        (KeyCode::Char('q'), _) => Some(Action::Quit),
+        (KeyCode::Esc, _) => Some(Action::Escape),
         (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
         (KeyCode::Char(' '), _) | (KeyCode::Char('p'), _) => Some(Action::TogglePlay),
         (KeyCode::Char('.'), _) => Some(Action::StepForward(1)),
@@ -86,6 +97,19 @@ fn dispatch_normal(key: KeyEvent) -> Option<Action> {
         (KeyCode::Char('H'), _) => Some(Action::JumpPercent(-10)),
         (KeyCode::Char('g'), _) => Some(Action::BeginGoto),
         (KeyCode::Tab, _) => Some(Action::CycleFocus),
+        (KeyCode::Char('h'), _) | (KeyCode::Left, _) => {
+            Some(Action::MoveCursor { dx: -1, dy: 0 })
+        }
+        (KeyCode::Char('l'), _) | (KeyCode::Right, _) => {
+            Some(Action::MoveCursor { dx: 1, dy: 0 })
+        }
+        (KeyCode::Char('k'), _) | (KeyCode::Up, _) => {
+            Some(Action::MoveCursor { dx: 0, dy: -1 })
+        }
+        (KeyCode::Char('j'), _) | (KeyCode::Down, _) => {
+            Some(Action::MoveCursor { dx: 0, dy: 1 })
+        }
+        (KeyCode::Enter, _) => Some(Action::OpenInspector),
         _ => None,
     }
 }
@@ -126,9 +150,40 @@ mod tests {
     #[test]
     fn quit_bindings() {
         assert_eq!(normal(k(KeyCode::Char('q'))), Some(Action::Quit));
-        assert_eq!(normal(k(KeyCode::Esc)), Some(Action::Quit));
+        // Esc is now `Escape` (App decides close-inspector vs quit).
+        assert_eq!(normal(k(KeyCode::Esc)), Some(Action::Escape));
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(normal(ctrl_c), Some(Action::Quit));
+    }
+
+    #[test]
+    fn cursor_movement_bindings() {
+        assert_eq!(
+            normal(k(KeyCode::Char('h'))),
+            Some(Action::MoveCursor { dx: -1, dy: 0 })
+        );
+        assert_eq!(
+            normal(k(KeyCode::Char('l'))),
+            Some(Action::MoveCursor { dx: 1, dy: 0 })
+        );
+        assert_eq!(
+            normal(k(KeyCode::Char('k'))),
+            Some(Action::MoveCursor { dx: 0, dy: -1 })
+        );
+        assert_eq!(
+            normal(k(KeyCode::Char('j'))),
+            Some(Action::MoveCursor { dx: 0, dy: 1 })
+        );
+        // Arrow keys alias to the same actions.
+        assert_eq!(
+            normal(k(KeyCode::Left)),
+            Some(Action::MoveCursor { dx: -1, dy: 0 })
+        );
+    }
+
+    #[test]
+    fn enter_opens_inspector() {
+        assert_eq!(normal(k(KeyCode::Enter)), Some(Action::OpenInspector));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! what ratatui itself maintains.
 
 pub mod core_grid;
+pub mod inspect_popover;
 pub mod scrubber;
 pub mod source_panel;
 pub mod warrior_panel;
@@ -109,6 +110,9 @@ pub fn render(frame: &mut Frame, app: &App) {
 
     frame.render_widget(scrubber::Scrubber::new(app), scrubber_area);
     render_status_line(frame, status, app);
+
+    // Popover last so it overlays everything.
+    inspect_popover::render(frame, area, app);
 }
 
 fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
@@ -143,7 +147,7 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(Color::Yellow),
         ),
         InputMode::Normal => (
-            "space play  , . step  [ ] speed  H L jump10%  g goto  r restart  q quit".into(),
+            "space play  , . step  H L jump10%  hjkl cursor  enter inspect  tab focus  r restart  q quit".into(),
             Style::default().fg(Color::DarkGray),
         ),
     };

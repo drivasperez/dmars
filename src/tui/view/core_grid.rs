@@ -101,6 +101,11 @@ impl Widget for CoreGrid<'_> {
         }
 
         let layout = GridLayout::for_area(area, core_size);
+        // Stash cols so the next `MoveCursor` action can translate
+        // j/k into a correct PC delta.
+        self.app.set_grid_cols_hint(layout.cols);
+
+        let cursor_addr = self.app.cursor_addr() as usize;
         let start_y = area.y + layout.y_offset;
         for cy in 0..layout.char_rows {
             for cx in 0..layout.cols {
@@ -111,9 +116,26 @@ impl Widget for CoreGrid<'_> {
                     color_for(top_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]),
                     color_for(bot_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]),
                 );
+                let mut style = Style::default().fg(fg).bg(bg);
+                // Cursor: invert the affected half-cell by
+                // swapping fg/bg and bumping the other half to a
+                // subtle reverse so the pair stays legible.
+                let mut sym = "▀";
+                if cursor_addr == top_addr || cursor_addr == bot_addr {
+                    use ratatui::style::{Color, Modifier};
+                    style = style.add_modifier(Modifier::REVERSED);
+                    // The reversed modifier on a half-block swaps
+                    // fg/bg. Bias the "other" half back down so
+                    // the cursor cell stands out. We pick a
+                    // thin-bar symbol that shows clearly on any
+                    // color.
+                    sym = "▓";
+                    // Use white as a contrast accent.
+                    style = style.fg(Color::White);
+                }
                 let cell = &mut buf[(area.x + cx, start_y + cy)];
-                cell.set_symbol("▀");
-                cell.set_style(Style::default().fg(fg).bg(bg));
+                cell.set_symbol(sym);
+                cell.set_style(style);
             }
         }
     }

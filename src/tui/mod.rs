@@ -218,6 +218,53 @@ mod tests {
     }
 
     #[test]
+    fn hjkl_moves_cursor() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        // Force a known cols_hint so j/k moves are predictable.
+        app.set_grid_cols_hint(40);
+        assert_eq!(app.cursor_addr(), 0);
+
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.cursor_addr(), 1);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.cursor_addr(), 41);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.cursor_addr(), 40);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.cursor_addr(), 0);
+    }
+
+    #[test]
+    fn cursor_wraps_at_core_boundaries() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        app.set_grid_cols_hint(40);
+        // Move left from addr 0 → wraps to core_size - 1 = 7999.
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.cursor_addr(), 7999);
+    }
+
+    #[test]
+    fn enter_opens_and_esc_closes_inspector() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        assert!(!app.inspect_open());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.inspect_open());
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.inspect_open());
+    }
+
+    #[test]
+    fn esc_without_open_inspector_quits() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.should_quit);
+    }
+
+    #[test]
     fn goto_cancel_does_not_seek() {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
@@ -263,7 +310,11 @@ mod tests {
         for y in 0..22 {
             for x in 0..32 {
                 let sym = buf[(x, y)].symbol();
-                assert_eq!(sym, "▀", "non-block char at ({x},{y}): {sym:?}");
+                // `▀` = normal half-block; `▓` = cursor cell. Both acceptable.
+                assert!(
+                    matches!(sym, "▀" | "▓"),
+                    "non-block char at ({x},{y}): {sym:?}"
+                );
             }
         }
     }
@@ -282,7 +333,10 @@ mod tests {
         for y in 0..18 {
             for x in 0..70 {
                 let sym = buf[(x, y)].symbol();
-                assert_eq!(sym, "▀", "expected half-block at ({x},{y})");
+                assert!(
+                    matches!(sym, "▀" | "▓"),
+                    "expected half-block at ({x},{y}), got {sym:?}"
+                );
             }
         }
     }

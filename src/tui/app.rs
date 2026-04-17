@@ -4,6 +4,8 @@
 //! keystrokes to `Player` methods via actions defined in `super::input`
 //! (added in M4.1).
 
+use std::cell::Cell;
+
 use crate::asm::listing::ListingOutput;
 
 use super::input::{Action, InputMode};
@@ -70,6 +72,16 @@ pub struct App {
     /// the long stretches when aeka/flashpaper-style warriors jump
     /// into pspace or vector territory outside their listing.
     last_source_line: Vec<Option<u32>>,
+    /// Core address under the interactive cursor. hjkl / arrows
+    /// move it; `Enter` opens the inspector at this cell.
+    cursor_addr: u32,
+    /// Whether the inspector popover is currently open. Toggled
+    /// by `Enter` (open) and `Esc` (close).
+    inspect_open: bool,
+    /// Columns-per-row in the last rendered core grid. `Cell` gives
+    /// us interior mutability so the render path (which only holds
+    /// `&App`) can stash it for the next `MoveCursor` action.
+    grid_cols_hint: Cell<u16>,
 }
 
 impl App {
@@ -84,7 +96,28 @@ impl App {
             sources: Vec::new(),
             focus_wid: 0,
             last_source_line: vec![None; n_warriors],
+            cursor_addr: 0,
+            inspect_open: false,
+            grid_cols_hint: Cell::new(0),
         }
+    }
+
+    pub fn cursor_addr(&self) -> u32 {
+        self.cursor_addr
+    }
+
+    pub fn inspect_open(&self) -> bool {
+        self.inspect_open
+    }
+
+    /// Called by the core-grid renderer so `MoveCursor` j/k knows
+    /// how many cells sit on one visual row.
+    pub fn set_grid_cols_hint(&self, cols: u16) {
+        self.grid_cols_hint.set(cols);
+    }
+
+    pub fn grid_cols_hint(&self) -> u16 {
+        self.grid_cols_hint.get()
     }
 
     /// Builder-style: attach per-warrior source info so the source
@@ -211,6 +244,29 @@ impl App {
             }
             Action::CycleFocus => {
                 self.cycle_focus();
+            }
+            Action::MoveCursor { dx, dy } => {
+                let core_size = self.player.battle().core().size() as i64;
+                let cols = self.grid_cols_hint.get().max(1) as i64;
+                let delta = dx as i64 + dy as i64 * cols;
+                let next = (self.cursor_addr as i64 + delta).rem_euclid(core_size);
+                self.cursor_addr = next as u32;
+            }
+            Action::OpenInspector => {
+                self.inspect_open = true;
+            }
+            Action::Escape => {
+                // Context-dependent close: inspector > goto prompt
+                // > quit. Users can always `q` for an unambiguous
+                // exit.
+                if self.inspect_open {
+                    self.inspect_open = false;
+                } else if self.input_mode == InputMode::Goto {
+                    self.input_mode = InputMode::Normal;
+                    self.goto_buffer.clear();
+                } else {
+                    self.should_quit = true;
+                }
             }
         }
     }
