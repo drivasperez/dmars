@@ -6,6 +6,7 @@
 
 pub mod core_grid;
 pub mod scrubber;
+pub mod source_panel;
 pub mod warrior_panel;
 
 use ratatui::Frame;
@@ -30,12 +31,16 @@ fn fmt_rate(r: f64) -> String {
     }
 }
 
-/// Panel width (characters). Wide enough for a long path truncated
-/// to ~30 chars plus padding. If the terminal is narrower than
-/// grid_min + panel we shrink the grid; if it's narrower than
-/// `MIN_PANEL_TERMINAL`, the panel is dropped entirely.
-const PANEL_WIDTH: u16 = 32;
-const MIN_PANEL_TERMINAL: u16 = 60;
+/// Right-column width. Wider than M3.3's 32 cols so the source
+/// panel can fit typical Redcode instruction lines without folding.
+/// If the terminal is narrower than `MIN_PANEL_TERMINAL` we drop
+/// the column and let the grid take the whole width.
+const PANEL_WIDTH: u16 = 48;
+const MIN_PANEL_TERMINAL: u16 = 80;
+/// Minimum rows the warrior list needs before we'd rather give the
+/// space to the source panel. Below this, the source panel takes
+/// the whole right column.
+const MIN_WARRIOR_LIST_ROWS: u16 = 10;
 
 /// Compose the UI. Layout as of M3.3:
 ///
@@ -66,7 +71,27 @@ pub fn render(frame: &mut Frame, app: &App) {
             .constraints([Constraint::Min(0), Constraint::Length(PANEL_WIDTH)])
             .split(body);
         frame.render_widget(CoreGrid::new(app), cols[0]);
-        warrior_panel::render(frame, cols[1], app);
+
+        // Right column: source panel on top, warrior list at bottom.
+        // Warrior list height: one block per warrior (5 rows each,
+        // from warrior_panel's LINES_PER_WARRIOR). If the column is
+        // too short to justify both, give it all to the source panel.
+        let n_warriors = app.player.battle().warriors().len().min(4) as u16;
+        let warrior_rows = n_warriors * 5;
+        let panel_col = cols[1];
+        if panel_col.height > warrior_rows + MIN_WARRIOR_LIST_ROWS {
+            let split = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Min(0),
+                    Constraint::Length(warrior_rows),
+                ])
+                .split(panel_col);
+            source_panel::render(frame, split[0], app);
+            warrior_panel::render(frame, split[1], app);
+        } else {
+            source_panel::render(frame, panel_col, app);
+        }
     } else {
         frame.render_widget(CoreGrid::new(app), body);
     }

@@ -4,8 +4,26 @@
 //! keystrokes to `Player` methods via actions defined in `super::input`
 //! (added in M4.1).
 
+use crate::asm::listing::ListingOutput;
+
 use super::input::{Action, InputMode};
 use super::player::{self, Player};
+
+/// Per-warrior source-file info the TUI keeps alongside the Player.
+/// Threaded in via [`App::with_sources`] so the source panel can
+/// show each warrior's `.red` text and map the current PC to a
+/// specific line via [`ListingOutput::instructions`].
+#[derive(Debug, Clone)]
+pub struct WarriorSource {
+    /// Display path — the filename passed on the CLI.
+    pub path: String,
+    /// Verbatim `.red` source text.
+    pub text: String,
+    /// Assembled listing. Lookup: the instruction at address
+    /// `(pc - warrior.position) mod core_size` inside
+    /// `listing.instructions` carries the `source_line` we want.
+    pub listing: ListingOutput,
+}
 
 /// Re-exports so render code (and tests) can refer to one canonical
 /// pair of sentinel constants instead of threading which module
@@ -38,6 +56,13 @@ pub struct App {
     input_mode: InputMode,
     /// Buffered digits while `input_mode == Goto`.
     goto_buffer: String,
+    /// Parallel to `player.battle().warriors()`. Populated via
+    /// [`App::with_sources`]; empty if the caller didn't provide
+    /// sources (the source panel then shows a placeholder).
+    sources: Vec<WarriorSource>,
+    /// Warrior currently highlighted in the source panel. Cycled
+    /// by Tab.
+    focus_wid: usize,
 }
 
 impl App {
@@ -48,6 +73,31 @@ impl App {
             rate_index: DEFAULT_RATE_INDEX,
             input_mode: InputMode::default(),
             goto_buffer: String::new(),
+            sources: Vec::new(),
+            focus_wid: 0,
+        }
+    }
+
+    /// Builder-style: attach per-warrior source info so the source
+    /// panel can render. Called by `dmars watch` after assembly.
+    pub fn with_sources(mut self, sources: Vec<WarriorSource>) -> Self {
+        self.sources = sources;
+        self
+    }
+
+    pub fn sources(&self) -> &[WarriorSource] {
+        &self.sources
+    }
+
+    pub fn focus_wid(&self) -> usize {
+        self.focus_wid
+    }
+
+    /// Cycle focus to the next warrior (wrapping).
+    pub fn cycle_focus(&mut self) {
+        let n = self.player.battle().warriors().len();
+        if n > 0 {
+            self.focus_wid = (self.focus_wid + 1) % n;
         }
     }
 
@@ -149,6 +199,9 @@ impl App {
             Action::GotoCancel => {
                 self.input_mode = InputMode::Normal;
                 self.goto_buffer.clear();
+            }
+            Action::CycleFocus => {
+                self.cycle_focus();
             }
         }
     }

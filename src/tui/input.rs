@@ -56,6 +56,8 @@ pub enum Action {
     GotoCommit,
     /// Leave goto mode without seeking.
     GotoCancel,
+    /// Cycle focus to the next warrior (Tab).
+    CycleFocus,
 }
 
 pub fn dispatch(key: KeyEvent, mode: InputMode) -> Option<Action> {
@@ -83,6 +85,7 @@ fn dispatch_normal(key: KeyEvent) -> Option<Action> {
         (KeyCode::Char('L'), _) => Some(Action::JumpPercent(10)),
         (KeyCode::Char('H'), _) => Some(Action::JumpPercent(-10)),
         (KeyCode::Char('g'), _) => Some(Action::BeginGoto),
+        (KeyCode::Tab, _) => Some(Action::CycleFocus),
         _ => None,
     }
 }

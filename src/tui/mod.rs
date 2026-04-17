@@ -105,15 +105,28 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     fn imp_vs_dwarf_app() -> App {
-        let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
-        let dwarf = assemble(
-            "ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n",
-        )
-        .unwrap();
+        use crate::tui::app::WarriorSource;
+
+        let imp_src = "MOV.I $0, $1\nEND\n";
+        let dwarf_src =
+            "ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n";
+        let imp = assemble(imp_src).unwrap();
+        let dwarf = assemble(dwarf_src).unwrap();
         let mut b = Battle::new(8000, 1000, 64);
         b.load(Some("imp".into()), &imp, 0, 100).unwrap();
         b.load(Some("dwarf".into()), &dwarf, 200, 100).unwrap();
-        App::new(player::Player::new(b, 0, 10_000, 128, 32))
+        App::new(player::Player::new(b, 0, 10_000, 128, 32)).with_sources(vec![
+            WarriorSource {
+                path: "imp".into(),
+                text: imp_src.into(),
+                listing: imp,
+            },
+            WarriorSource {
+                path: "dwarf".into(),
+                text: dwarf_src.into(),
+                listing: dwarf,
+            },
+        ])
     }
 
     #[test]
@@ -239,8 +252,8 @@ mod tests {
 
     #[test]
     fn core_grid_fills_area_at_default_terminal() {
-        // 80×24: body is rows 0..22 (22 rows), scrubber row 22,
-        // status row 23. Grid fills cols 0..48 (panel takes 32).
+        // 80×24: exactly at MIN_PANEL_TERMINAL (80). Panel=48,
+        // grid fills cols 0..32 of rows 0..22.
         let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(200);
@@ -248,7 +261,7 @@ mod tests {
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
         for y in 0..22 {
-            for x in 0..48 {
+            for x in 0..32 {
                 let sym = buf[(x, y)].symbol();
                 assert_eq!(sym, "▀", "non-block char at ({x},{y}): {sym:?}");
             }
@@ -257,17 +270,17 @@ mod tests {
 
     #[test]
     fn narrow_terminal_omits_panel_and_grid_uses_full_width() {
-        // Below MIN_PANEL_TERMINAL (60) the panel is dropped; grid
-        // uses the full width. 50×20 → body rows 0..18, scrubber
+        // Below MIN_PANEL_TERMINAL (80) the panel is dropped; grid
+        // uses the full width. 70×20 → body rows 0..18, scrubber
         // 18, status 19.
-        let mut t = Terminal::new(TestBackend::new(50, 20)).unwrap();
+        let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(10);
         app.refresh();
         render_once(&mut t, &app);
         let buf = t.backend().buffer().clone();
         for y in 0..18 {
-            for x in 0..50 {
+            for x in 0..70 {
                 let sym = buf[(x, y)].symbol();
                 assert_eq!(sym, "▀", "expected half-block at ({x},{y})");
             }
@@ -277,7 +290,9 @@ mod tests {
     #[test]
     fn full_layout_snapshot_at_120x40() {
         // 120×40: body rows 0..38, scrubber row 38, status row 39.
-        // Panel at x=88..120 across the body rows.
+        // Right column at x=72..120 (48 wide). Source panel takes
+        // top part, warrior list (2 warriors × 5 rows = 10) at the
+        // bottom.
         let mut t = Terminal::new(TestBackend::new(120, 40)).unwrap();
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(250);
@@ -287,12 +302,12 @@ mod tests {
 
         let mut panel = String::new();
         for y in 0..38u16 {
-            for x in 88u16..120 {
+            for x in 72u16..120 {
                 panel.push_str(buf[(x, y)].symbol());
             }
             panel.push('\n');
         }
-        insta::assert_snapshot!("warrior_panel_120x40", panel.trim_end());
+        insta::assert_snapshot!("right_column_120x40", panel.trim_end());
 
         let status: String = (0..buf.area().width)
             .map(|x| buf[(x, 39)].symbol().to_string())
@@ -322,9 +337,9 @@ mod tests {
         use crate::tui::view::core_grid::GridLayout;
         let core_size = app.player.battle().core().size();
         // Grid rect: 40 − 1 scrubber − 1 status = 38 chars high.
-        // Width = 120 − 32 panel = 88 chars wide.
+        // Width = 120 − 48 panel = 72 chars wide.
         let area_h = 38u16;
-        let area_w = 88u16;
+        let area_w = 72u16;
         let lay = GridLayout::for_area(
             ratatui::layout::Rect::new(0, 0, area_w, area_h),
             core_size,

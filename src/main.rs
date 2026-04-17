@@ -644,18 +644,25 @@ fn run_watch(args: &RunArgs) -> Result<(), RunError> {
     }
     let limit = limit_i64 as u32;
 
-    let mut sources = Vec::with_capacity(args.warriors.len());
+    // Keep `text` around so the source panel can display each
+    // warrior's `.red` file verbatim.
+    let mut assembled: Vec<(PathBuf, String, ListingOutput)> =
+        Vec::with_capacity(args.warriors.len());
     for path in &args.warriors {
         let text = fs::read_to_string(path).map_err(|source| RunError::Read {
             path: path.clone(),
             source,
         })?;
         let listing = assemble_with(&text, cfg)?;
-        sources.push((path.clone(), listing));
+        assembled.push((path.clone(), text, listing));
     }
 
+    let resolve_input: Vec<(PathBuf, ListingOutput)> = assembled
+        .iter()
+        .map(|(p, _, l)| (p.clone(), l.clone()))
+        .collect();
     let positions = resolve_positions(
-        &sources,
+        &resolve_input,
         core_size,
         args.min_distance,
         &args.positions,
@@ -675,7 +682,7 @@ fn run_watch(args: &RunArgs) -> Result<(), RunError> {
         pspaces,
     );
     battle.set_limit(limit);
-    for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
+    for ((path, _text, listing), pos) in assembled.iter().zip(positions.iter()) {
         battle
             .load(
                 Some(path.display().to_string()),
@@ -692,10 +699,19 @@ fn run_watch(args: &RunArgs) -> Result<(), RunError> {
     // `max_ticks` is max_cycles × warriors in pmars's slot model.
     let max_ticks = args
         .max_cycles
-        .saturating_mul(sources.len() as i64)
+        .saturating_mul(assembled.len() as i64)
         .max(0) as u64;
     let player = Player::new(battle, 0, max_ticks, 256, 512);
-    let app = App::new(player);
+
+    let warrior_sources: Vec<dmars::tui::app::WarriorSource> = assembled
+        .into_iter()
+        .map(|(path, text, listing)| dmars::tui::app::WarriorSource {
+            path: path.display().to_string(),
+            text,
+            listing,
+        })
+        .collect();
+    let app = App::new(player).with_sources(warrior_sources);
     tui::run(app).map_err(RunError::Write)?;
     Ok(())
 }
