@@ -56,6 +56,13 @@ let playing = false;
 let rafHandle = 0;
 let stepsPerFrame = 400;
 
+// Renderer geometry, recomputed by `fitCanvas`. Declared up here (not
+// next to the renderer functions) so anything called during init —
+// in particular `buildBattle` → `fitCanvas` — doesn't trip a TDZ.
+let cellCols = 0;
+let cellRows = 0;
+let cellSize = 4;
+
 // ---------- WASM init ---------------------------------------------------------
 
 await init();
@@ -403,10 +410,6 @@ function escapeHtml(s) {
 
 // ---------- Canvas renderer ---------------------------------------------------
 
-let cellCols = 0;
-let cellRows = 0;
-let cellSize = 4;
-
 function fitCanvas() {
   if (!battle) {
     canvas.width = 800;
@@ -415,19 +418,29 @@ function fitCanvas() {
   }
   const cs = battle.coreSize;
   const dpr = window.devicePixelRatio || 1;
-  const cssW = canvas.clientWidth;
-  const cssH = canvas.clientHeight;
-  // Choose a square-ish grid that fills the canvas.
+  // CSS size from the parent panel. `clientWidth` may be 0 on the
+  // first call (before layout), so fall back to a reasonable default
+  // that the next resize callback will correct.
+  const cssW = Math.max(200, canvas.clientWidth || canvas.parentElement.clientWidth);
+  const cssH = Math.max(200, canvas.clientHeight || 380);
+  // Choose grid dimensions that cover all `cs` cells while filling
+  // the canvas. We pick the smallest cell size that both:
+  //   * keeps every cell ≥ 2 pixels wide (visible at all),
+  //   * fits the entire core into the box without overflow.
   const aspect = cssW / cssH;
-  const rows = Math.max(1, Math.round(Math.sqrt(cs / aspect)));
-  const cols = Math.ceil(cs / rows);
-  cellCols = cols;
-  cellRows = rows;
-  cellSize = Math.max(2, Math.floor(Math.min(cssW / cols, cssH / rows)));
-  canvas.width = cols * cellSize * dpr;
-  canvas.height = rows * cellSize * dpr;
-  canvas.style.width = `${cols * cellSize}px`;
-  canvas.style.height = `${rows * cellSize}px`;
+  const rows0 = Math.max(1, Math.round(Math.sqrt(cs / aspect)));
+  const cols0 = Math.ceil(cs / rows0);
+  // Cell size is bounded by both width and height. Then we recompute
+  // rows from the integer cellSize so we don't leave a sliver.
+  const cellW = Math.floor(cssW / cols0);
+  const cellH = Math.floor(cssH / rows0);
+  cellSize = Math.max(2, Math.min(cellW, cellH));
+  cellCols = Math.max(1, Math.floor(cssW / cellSize));
+  cellRows = Math.ceil(cs / cellCols);
+  canvas.width = Math.floor(cellCols * cellSize * dpr);
+  canvas.height = Math.floor(cellRows * cellSize * dpr);
+  canvas.style.width = `${cellCols * cellSize}px`;
+  canvas.style.height = `${cellRows * cellSize}px`;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 

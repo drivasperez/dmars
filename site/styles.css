@@ -325,8 +325,10 @@ body {
 }
 
 canvas#core-canvas {
+  display: block;
   width: 100%;
-  height: 420px;
+  flex: 1 1 auto;
+  min-height: 380px;
   background: var(--bg-inset);
   border-radius: 8px;
   image-rendering: pixelated;

@@ -44,3 +44,19 @@ Then open <http://localhost:8080>.
 * `wasm-opt` is disabled in the package metadata because the dev
   sandbox can't reach binaryen's GitHub releases. Re-enable it for a
   smaller production wasm.
+
+## End-to-end smoke test
+
+`smoke-test.mjs` boots a temporary HTTP server, opens the page in
+headless chromium via playwright, and asserts that stepping advances
+the cycle counter and `Play` runs at a respectable rate. From the repo
+root:
+
+```bash
+wasm-pack build --target web --out-dir site/pkg \
+    --no-default-features --features wasm
+node site/smoke-test.mjs
+```
+
+A screenshot is dropped into `docs/site-screenshot.png` for visual
+inspection.
