@@ -20,7 +20,7 @@ use ratatui::widgets::Widget;
 
 use crate::sim::Cell;
 
-use super::super::app::{App, NO_OWNER};
+use super::super::app::{App, NEVER_TOUCHED, NO_OWNER};
 use super::super::theme::{Age, cell_color};
 
 /// Thin wrapper around `&App` so this remains usable as a ratatui
@@ -132,10 +132,12 @@ fn color_for(
     }
     // Is this address the next PC for some warrior?
     let exec = exec_pcs.iter().any(|(pc, _)| *pc as usize == addr);
+    let touched = last_touched[addr];
     let age = if exec {
         Age::Exec
+    } else if touched == NEVER_TOUCHED {
+        Age::Dead
     } else {
-        let touched = last_touched[addr];
         Age::from_cycles_ago(now.saturating_sub(touched))
     };
     let owner = owners[addr];

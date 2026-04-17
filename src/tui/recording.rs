@@ -15,15 +15,24 @@ use std::collections::VecDeque;
 
 use crate::sim::Battle;
 
-/// A frozen point in the simulation: the cycle the snapshot was taken
-/// at, plus a full deep clone of the `Battle`. `Battle::clone()`
-/// copies the core (Vec<Cell>), every warrior's queue, and the
-/// P-space store, so restoring a snapshot into a fresh `Battle` slot
-/// reproduces the exact state the simulator was in at `tick`.
+/// A frozen point in the simulation plus the attribution state the
+/// TUI needs to re-paint the core grid.
+///
+/// `battle` is a deep clone of the simulator state (`Battle::clone()`
+/// copies the core, warrior queues, and the P-space store).
+/// `owners` and `last_touched` are parallel per-cell arrays that
+/// record, respectively, which warrior most recently wrote each
+/// address and at which tick. Without these, scrubbing back loses
+/// the ability to correctly recolor cells that were written in
+/// ticks `[0, snapshot_tick]` — the write events for those ticks
+/// are implicit in the snapshot's cell state and can't be
+/// reconstructed from replay alone.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub tick: u64,
     pub battle: Battle,
+    pub owners: Vec<u8>,
+    pub last_touched: Vec<u64>,
 }
 
 /// Ring buffer of snapshots ordered by `tick`. Invariants:
@@ -157,6 +166,8 @@ mod tests {
         Snapshot {
             tick,
             battle: make_battle(),
+            owners: vec![],
+            last_touched: vec![],
         }
     }
 
@@ -258,7 +269,12 @@ mod tests {
         let mut live = Battle::new(8000, 100, 8);
         live.load(None, &listing, 0, 100).unwrap();
 
-        let snap = Snapshot { tick: 0, battle: live.clone() };
+        let snap = Snapshot {
+            tick: 0,
+            battle: live.clone(),
+            owners: vec![],
+            last_touched: vec![],
+        };
         // Advance the live battle.
         let _ = live.run_from(0);
 
@@ -300,7 +316,12 @@ mod property_tests {
 
             let mut r = Recording::new(capacity);
             for t in &sorted {
-                r.push(Snapshot { tick: *t, battle: trivial_battle() });
+                r.push(Snapshot {
+                    tick: *t,
+                    battle: trivial_battle(),
+                    owners: vec![],
+                    last_touched: vec![],
+                });
             }
 
             let expected_tail: Vec<u64> = sorted

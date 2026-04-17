@@ -5,10 +5,12 @@
 //! (added in M4.1).
 
 use super::input::{Action, InputMode};
-use super::player::Player;
+use super::player::{self, Player};
 
-/// Special owner value meaning "no warrior has claimed this cell".
-pub const NO_OWNER: u8 = u8::MAX;
+/// Re-exports so render code (and tests) can refer to one canonical
+/// pair of sentinel constants instead of threading which module
+/// declares them.
+pub use player::{NEVER_TOUCHED, NO_OWNER};
 
 /// Rate ladder in cycles/sec. `SpeedUp`/`SpeedDown` step through
 /// these. Eight rungs covers "one-at-a-time inspection" to "hit play
@@ -19,24 +21,15 @@ pub const DEFAULT_RATE_INDEX: usize = 3; // 100 cps
 
 /// Minimal app state for M3. Later milestones will add a focused
 /// warrior index, a cursor cell, an overlay selection, and so on.
+///
+/// Owner / recency state now lives on `Player` so it can be
+/// snapshotted alongside Battle (required for correct seek-back
+/// repaints). App just re-exposes the accessors for rendering.
 #[derive(Debug)]
 pub struct App {
     pub player: Player,
     /// Set by the input loop to signal the run loop to exit cleanly.
     pub should_quit: bool,
-    /// Per-cell owner (warrior id). `NO_OWNER` for cells nobody has
-    /// loaded. Initialised from each warrior's load position +
-    /// length; updated on `refresh` to track new writes since the
-    /// last frame.
-    owners: Vec<u8>,
-    /// Cycle tick at which each cell was most recently observed to
-    /// change. Combined with `player.current_tick()` this feeds the
-    /// recency ramp in `theme::Age`.
-    last_touched: Vec<u64>,
-    /// Tracks the player's `current_tick` at the end of the previous
-    /// `refresh`. If it decreases (user seeked back) we reset the
-    /// recency state so stale "freshness" doesn't linger.
-    last_refresh_tick: u64,
     /// Index into `RATE_LADDER`. Persists across pause/resume so
     /// pressing space resumes at the rate the user last chose.
     rate_index: usize,
@@ -49,25 +42,25 @@ pub struct App {
 
 impl App {
     pub fn new(player: Player) -> Self {
-        let core_size = player.battle().core().size();
-        let mut owners = vec![NO_OWNER; core_size];
-        for (wid, w) in player.battle().warriors().iter().enumerate() {
-            let wid8 = wid as u8;
-            for i in 0..w.length {
-                let addr = (w.position + i) as usize % core_size;
-                owners[addr] = wid8;
-            }
-        }
         Self {
             player,
             should_quit: false,
-            owners,
-            last_touched: vec![0; core_size],
-            last_refresh_tick: 0,
             rate_index: DEFAULT_RATE_INDEX,
             input_mode: InputMode::default(),
             goto_buffer: String::new(),
         }
+    }
+
+    pub fn quit(&mut self) {
+        self.should_quit = true;
+    }
+
+    pub fn owners(&self) -> &[u8] {
+        self.player.owners()
+    }
+
+    pub fn last_touched(&self) -> &[u64] {
+        self.player.last_touched()
     }
 
     pub fn input_mode(&self) -> InputMode {
@@ -160,47 +153,94 @@ impl App {
         }
     }
 
-    pub fn quit(&mut self) {
-        self.should_quit = true;
+    /// Called once per frame by the event loop (kept as a no-op
+    /// hook so the render layer doesn't have to change when some
+    /// future feature needs per-frame recomputation again).
+    pub fn refresh(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asm::assemble;
+    use crate::sim::Battle;
+    use crate::tui::player::Player;
+
+    fn two_imp_app() -> App {
+        let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
+        let mut b = Battle::new(8000, 1000, 64);
+        b.load(Some("a".into()), &imp, 0, 100).unwrap();
+        b.load(Some("b".into()), &imp, 100, 100).unwrap();
+        App::new(Player::new(b, 0, 10_000, 128, 32))
     }
 
-    pub fn owners(&self) -> &[u8] {
-        &self.owners
-    }
+    /// Regression: scrubbing back to tick 0 must repaint the grid
+    /// in its initial state — only the load-time owners set, and
+    /// no `last_touched` values carried over from the played
+    /// timeline. Prior to the fix, the entire core showed up as
+    /// bright warrior colors because owners stayed at their
+    /// post-play values and `last_touched` was zeroed (which maps
+    /// to Age::Fresh rather than Age::Dead).
+    #[test]
+    fn scrub_back_to_zero_restores_initial_state() {
+        let mut app = two_imp_app();
+        // Play forward, which advances owners/last_touched far
+        // beyond the load regions.
+        app.player.step_forward(500);
+        app.refresh();
+        let touched_after_play = app
+            .last_touched()
+            .iter()
+            .filter(|&&t| t != NEVER_TOUCHED)
+            .count();
+        assert!(touched_after_play > 0, "play did not populate last_touched");
 
-    pub fn last_touched(&self) -> &[u64] {
-        &self.last_touched
-    }
+        // Scrub back to 0 and refresh.
+        app.player.seek(0);
+        app.refresh();
+        assert_eq!(app.player.current_tick(), 0);
 
-    /// Called once per frame by the event loop (and explicitly by
-    /// tests). Drains the player's per-step event buffer and, for
-    /// each recorded write, stamps owner + recency against the
-    /// executing warrior. On seek-back the player clears its own
-    /// buffer so we just reset recency here.
-    pub fn refresh(&mut self) {
-        let now = self.player.current_tick();
+        // Every cell must be NEVER_TOUCHED again — nothing has
+        // happened yet on this timeline.
+        let still_touched = app
+            .last_touched()
+            .iter()
+            .filter(|&&t| t != NEVER_TOUCHED)
+            .count();
+        assert_eq!(
+            still_touched, 0,
+            "{still_touched} cells still report last_touched != NEVER_TOUCHED \
+             after seek to 0 + refresh — the scrub-back reset is broken"
+        );
 
-        // Seek-back detection. Resetting wipes the recency ramp
-        // rather than showing stale "future" activity on cells that
-        // won't actually be touched again until we play forward.
-        if now < self.last_refresh_tick {
-            self.last_touched.fill(0);
-            self.last_refresh_tick = now;
-            // Pending events were cleared in Player::seek; nothing
-            // more to do.
-            let _ = self.player.drain_step_events();
-            return;
-        }
-
-        for event in self.player.drain_step_events() {
-            for addr in event.writes {
-                let i = addr as usize;
-                if i < self.owners.len() {
-                    self.owners[i] = event.wid;
-                    self.last_touched[i] = event.tick;
+        // Owners must match the load-time baseline exactly.
+        let initial_owners = {
+            let mut o = vec![NO_OWNER; app.player.battle().core().size()];
+            for (wid, w) in app.player.battle().warriors().iter().enumerate() {
+                for i in 0..w.length {
+                    let addr = (w.position + i) as usize % o.len();
+                    o[addr] = wid as u8;
                 }
             }
-        }
-        self.last_refresh_tick = now;
+            o
+        };
+        assert_eq!(app.owners(), initial_owners);
+    }
+
+    #[test]
+    fn scrub_back_to_midpoint_reconstructs_that_moment() {
+        // Play forward 500, scrub back to 200, assert owners at
+        // 200 match a fresh run to 200.
+        let mut played = two_imp_app();
+        played.player.step_forward(500);
+        played.refresh();
+        played.player.seek(200);
+        played.refresh();
+
+        let mut fresh = two_imp_app();
+        fresh.player.step_forward(200);
+        fresh.refresh();
+
+        assert_eq!(played.owners(), fresh.owners());
     }
 }

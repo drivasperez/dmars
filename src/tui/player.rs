@@ -30,17 +30,14 @@ use crate::sim::Battle;
 
 use super::recording::{Recording, Snapshot};
 
-/// A compact record of one warrior's step: who ran, at what tick,
-/// and which core addresses changed as a result. The App drains these
-/// every frame to attribute ownership/recency to the correct writer.
-/// Intentionally excludes the actual cell values (the renderer only
-/// cares about *which* cells moved, not what into).
-#[derive(Debug, Clone)]
-pub struct StepEvent {
-    pub tick: u64,
-    pub wid: u8,
-    pub writes: Vec<u32>,
-}
+/// Sentinel in `Player::last_touched` meaning "this cell has not
+/// been written during the current timeline". The TUI renderer maps
+/// it to `Age::Dead` — see `app::NEVER_TOUCHED`.
+pub const NEVER_TOUCHED: u64 = u64::MAX;
+
+/// Special owner value used in `Player::owners` for cells nobody has
+/// loaded. Mirrors `app::NO_OWNER`.
+pub const NO_OWNER: u8 = u8::MAX;
 
 /// Simulator + history + play-state. See module docs.
 #[derive(Debug)]
@@ -72,10 +69,17 @@ pub struct Player {
     /// `None` before the first step and after a seek-back that lands
     /// at tick 0.
     last_step_wid: Option<u8>,
-    /// Pending step events, drained by the renderer each frame.
-    /// Populated by `step_one`; cleared by `seek`/`restart` because
-    /// those invalidate attribution for the old timeline.
-    pending_events: Vec<StepEvent>,
+    /// Per-cell owner (warrior id) or `NO_OWNER`. Updated in
+    /// `step_one` from `Core::write_log` so same-value writes are
+    /// captured; snapshotted alongside Battle in `Recording` so
+    /// seek-back restores attribution correctly.
+    owners: Vec<u8>,
+    /// Per-cell cycle tick when the cell was last written.
+    /// `NEVER_TOUCHED` for cells written only during load (or not
+    /// at all). Snapshotted alongside `owners`.
+    last_touched: Vec<u64>,
+    /// Baseline `owners` snapshot — what to restore on `restart`.
+    initial_owners: Vec<u8>,
 }
 
 /// Player mode. `Playing` carries the desired rate in cycles per
@@ -120,8 +124,29 @@ impl Player {
         assert!(snapshot_interval > 0, "snapshot_interval must be > 0");
         assert!(ring_capacity >= 1, "ring_capacity must be >= 1");
         let initial = battle.clone();
+        let core_size = battle.core().size();
+
+        // Seed owners from warriors' load positions + lengths.
+        // These are the only cells with a meaningful owner at
+        // tick 0 — everything else stays `NO_OWNER`.
+        let mut owners = vec![NO_OWNER; core_size];
+        for (wid, w) in battle.warriors().iter().enumerate() {
+            let wid8 = wid as u8;
+            for i in 0..w.length {
+                let addr = (w.position + i) as usize % core_size;
+                owners[addr] = wid8;
+            }
+        }
+        let initial_owners = owners.clone();
+        let last_touched = vec![NEVER_TOUCHED; core_size];
+
         let mut recording = Recording::new(ring_capacity);
-        recording.push(Snapshot { tick: 0, battle: battle.clone() });
+        recording.push(Snapshot {
+            tick: 0,
+            battle: battle.clone(),
+            owners: owners.clone(),
+            last_touched: last_touched.clone(),
+        });
         let finished = Self::battle_finished(&battle);
         Self {
             initial,
@@ -135,8 +160,18 @@ impl Player {
             starter,
             finished,
             last_step_wid: None,
-            pending_events: Vec::new(),
+            owners,
+            last_touched,
+            initial_owners,
         }
+    }
+
+    pub fn owners(&self) -> &[u8] {
+        &self.owners
+    }
+
+    pub fn last_touched(&self) -> &[u64] {
+        &self.last_touched
     }
 
     pub fn last_step_wid(&self) -> Option<u8> {
@@ -147,13 +182,6 @@ impl Player {
     /// scrubber widget's faint tick overlay.
     pub fn snapshot_ticks(&self) -> impl Iterator<Item = u64> + '_ {
         self.recording.ticks()
-    }
-
-    /// Consume all buffered [`StepEvent`]s since the last drain.
-    /// Ordered by tick. The App calls this each frame to update its
-    /// per-cell owner/recency maps with correct attribution.
-    pub fn drain_step_events(&mut self) -> Vec<StepEvent> {
-        std::mem::take(&mut self.pending_events)
     }
 
     pub fn battle(&self) -> &Battle {
@@ -237,6 +265,8 @@ impl Player {
                 self.recording.push(Snapshot {
                     tick: self.current_tick,
                     battle: self.battle.clone(),
+                    owners: self.owners.clone(),
+                    last_touched: self.last_touched.clone(),
                 });
             }
         }
@@ -271,14 +301,26 @@ impl Player {
 
         // Backward seek: restore the nearest snapshot ≤ target. If
         // the ring has evicted that far back we fall through to the
-        // `initial` baseline — always available because we held
-        // onto it in `new`.
-        let (restore_from, restore_tick) = match self.recording.nearest_at_or_before(target) {
-            Some(snap) => (snap.battle.clone(), snap.tick),
-            None => (self.initial.clone(), 0u64),
-        };
-        self.battle = restore_from;
+        // `initial` baseline with fresh attribution.
+        let (restore_battle, restore_tick, restore_owners, restore_last_touched) =
+            match self.recording.nearest_at_or_before(target) {
+                Some(snap) => (
+                    snap.battle.clone(),
+                    snap.tick,
+                    snap.owners.clone(),
+                    snap.last_touched.clone(),
+                ),
+                None => (
+                    self.initial.clone(),
+                    0u64,
+                    self.initial_owners.clone(),
+                    vec![NEVER_TOUCHED; self.initial.core().size()],
+                ),
+            };
+        self.battle = restore_battle;
         self.current_tick = restore_tick;
+        self.owners = restore_owners;
+        self.last_touched = restore_last_touched;
         // Reset scheduler state: the snapshot was taken at the end
         // of some tick, so the next warrior to run is whichever
         // `starter` would pick at the top of a round. We re-seed
@@ -286,12 +328,12 @@ impl Player {
         // the original forward run would have done at that tick.
         self.next_wid = 0;
         self.last_step_wid = None;
-        self.pending_events.clear();
         self.finished = Self::battle_finished(&self.battle);
         // Drop any snapshot strictly after target — they belong to
         // the old future timeline.
         self.recording.truncate_after(target);
-        // Step forward to target.
+        // Step forward to target; this re-populates owners/recency
+        // for ticks `(restore_tick, target]`.
         let delta = target - self.current_tick;
         let _ = self.step_forward(delta);
     }
@@ -305,10 +347,16 @@ impl Player {
         self.finished = Self::battle_finished(&self.battle);
         self.mode = Mode::Paused;
         self.last_step_wid = None;
-        self.pending_events.clear();
+        self.owners.copy_from_slice(&self.initial_owners);
+        self.last_touched.fill(NEVER_TOUCHED);
         // Rebuild recording from scratch.
         self.recording = Recording::new(self.recording.capacity());
-        self.recording.push(Snapshot { tick: 0, battle: self.battle.clone() });
+        self.recording.push(Snapshot {
+            tick: 0,
+            battle: self.battle.clone(),
+            owners: self.owners.clone(),
+            last_touched: self.last_touched.clone(),
+        });
     }
 
     /// Advance the simulator by whatever fraction of a cycle the
@@ -358,13 +406,20 @@ impl Player {
                 self.current_tick += 1;
                 self.last_step_wid = Some(wid as u8);
 
-                let writes: Vec<u32> = self.battle.core().write_log().to_vec();
-                if !writes.is_empty() {
-                    self.pending_events.push(StepEvent {
-                        tick: self.current_tick,
-                        wid: wid as u8,
-                        writes,
-                    });
+                // Update owner/recency attribution from the write
+                // log. Doing this inside Player (rather than in App
+                // via an event buffer) means the data is in scope
+                // for `Recording::push` to snapshot, so seek-back
+                // restores attribution correctly.
+                let writes = self.battle.core().write_log();
+                let now = self.current_tick;
+                let wid8 = wid as u8;
+                for &addr in writes {
+                    let i = addr as usize;
+                    if i < self.owners.len() {
+                        self.owners[i] = wid8;
+                        self.last_touched[i] = now;
+                    }
                 }
 
                 if Self::battle_finished(&self.battle) {
@@ -552,49 +607,39 @@ mod tests {
         assert!(p.is_finished());
     }
 
-    /// Regression for the two-imps-crossing bug: when warrior 1
-    /// writes the identical MOV.I into a cell warrior 0 already
-    /// owns (or vice versa), the `StepEvent` must still be emitted
-    /// with warrior 1 as the writer. Without this, ownership
-    /// attribution "sticks" on whichever warrior reached the cell
-    /// first — the exact symptom the user reported.
+    /// Regression for the two-imps-crossing bug: when one imp
+    /// writes the identical MOV.I into a cell the other already
+    /// owns, the target cell's owner must flip to the new writer.
+    /// Without this, ownership "sticks" on whichever warrior
+    /// reached the cell first — the exact symptom the user
+    /// reported.
     #[test]
-    fn two_imps_crossing_emit_events_for_same_value_writes() {
+    fn two_imps_crossing_reattribute_same_value_writes() {
         let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
         let mut b = Battle::new(8000, 1000, 64);
         b.load(Some("imp1".into()), &imp, 0, 100).unwrap();
-        // Place imp2 only 10 cells ahead so imp1 overruns imp2's
-        // trail quickly. imp2 runs first in each cycle (wid=1 after
-        // wid=0 in round-robin), so by the time imp1 has moved
-        // 20 cells it's writing into cells imp2 already covered.
+        // Place imp2 close enough to imp1's path that they cross
+        // quickly. imp2 seeded at 10 → by step 100 imp1 is writing
+        // into cells 1..50 that imp2 already populated.
         b.load(Some("imp2".into()), &imp, 10, 100).unwrap();
         let mut p = Player::new(b, 0, 10_000, 128, 32);
         p.step_forward(100);
-        let events = p.drain_step_events();
-        assert!(!events.is_empty());
+        let owners = p.owners();
+        let wid0_count = owners.iter().filter(|&&o| o == 0).count();
+        let wid1_count = owners.iter().filter(|&&o| o == 1).count();
+        assert!(wid0_count > 0, "no cells owned by warrior 0");
+        assert!(wid1_count > 0, "no cells owned by warrior 1");
 
-        // At least one event from each warrior.
-        let wid0_events = events.iter().filter(|e| e.wid == 0).count();
-        let wid1_events = events.iter().filter(|e| e.wid == 1).count();
-        assert!(wid0_events > 0, "no events for warrior 0");
-        assert!(wid1_events > 0, "no events for warrior 1");
-
-        // And at least one address appears in events from *both*
-        // warriors — proof that the second writer's event was
-        // emitted even though the cell already held an identical
-        // MOV.I from the first.
-        use std::collections::HashSet;
-        let mut wid0_addrs: HashSet<u32> = HashSet::new();
-        let mut wid1_addrs: HashSet<u32> = HashSet::new();
-        for e in &events {
-            let set = if e.wid == 0 { &mut wid0_addrs } else { &mut wid1_addrs };
-            set.extend(e.writes.iter().copied());
-        }
-        let shared = wid0_addrs.intersection(&wid1_addrs).count();
-        assert!(
-            shared > 0,
-            "no addresses written by both warriors — same-value \
-             writes are being silently dropped. wid0={wid0_addrs:?} wid1={wid1_addrs:?}"
+        // The critical assertion: imp1's trail must extend *past*
+        // its load position 0 into imp2's initial region. At tick
+        // 100 imp1 should own cells ~0..50 (having moved forward
+        // ~50 cycles). So cell 10 (originally imp2's load) should
+        // now be owned by imp1 — proving the same-value overwrite
+        // got reattributed.
+        assert_eq!(
+            owners[10], 0,
+            "cell 10 still owned by warrior {}, expected warrior 0 after overwrite",
+            owners[10]
         );
     }
 
