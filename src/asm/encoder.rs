@@ -769,13 +769,12 @@ mod tests {
     }
 
     #[test]
-    fn source_line_none_for_for_expanded_instructions() {
-        // Until M1.2, FOR-unrolled instructions have no outer source
-        // line attached.
+    fn source_line_tracks_for_expanded_instructions() {
+        // FOR body is at line 2; three unrolled copies should all
+        // report line 2, then the trailing `mov 9,9` at line 4.
         let out = assemble("for 3\nmov 0, 0\nrof\nmov 9, 9\nend\n").unwrap();
         let lines: Vec<_> = out.instructions.iter().map(|i| i.source_line).collect();
-        // Three FOR-generated `mov 0,0` (None) + trailing `mov 9,9` @4.
-        assert_eq!(lines, vec![None, None, None, Some(4)]);
+        assert_eq!(lines, vec![Some(2), Some(2), Some(2), Some(4)]);
     }
 
     #[test]

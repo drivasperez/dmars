@@ -39,11 +39,10 @@ pub struct ExpandedLine {
     pub content: ExpandedContent,
     /// Starting source byte of the line (for error reporting).
     pub span: Span,
-    /// 1-indexed line in the original source, if computable. `None`
-    /// when this line was produced by `FOR/ROF` expansion — the
-    /// embedded lexer runs on a body substring so its span refers to
-    /// that substring, not the outer file. M1.2 replaces that with
-    /// proper shift-by-body-origin tracking.
+    /// 1-indexed line in the original (outermost) `.red` source. Always
+    /// `Some` for lines emitted while processing a real file — including
+    /// FOR-body unrolls, which the expander shifts back into outer
+    /// coordinates via `embed_offset`.
     pub source_line: Option<u32>,
 }
 
@@ -89,14 +88,14 @@ pub fn expand(
 /// Like [`expand`], but pre-seeds the predefined-constant table. Caller
 /// supplies e.g. `Config::predefined()` here so `CORESIZE`, `ROUNDS`, etc.
 /// substitute textually in pass 1 (matching pmars's `addpredefs`).
-pub fn expand_with_predefined(
-    source: &str,
+pub fn expand_with_predefined<'s>(
+    source: &'s str,
     blocks: &[Block],
     tokens: &[PToken],
     lines: &[PLine],
     predefined: &PredefinedConstants,
 ) -> PreprocessorResult<ExpandedProgram> {
-    let mut expander = Expander::new(predefined);
+    let mut expander = Expander::new(predefined, source);
     expander.process_blocks(source, tokens, lines, blocks)?;
     Ok(ExpandedProgram { lines: expander.output })
 }
@@ -147,8 +146,12 @@ impl PredefinedConstants {
     }
 }
 
-struct Expander<'p> {
+struct Expander<'p, 's> {
     predefined: &'p PredefinedConstants,
+    /// Outermost source text. Spans produced while expanding a FOR
+    /// body refer to the body substring, not this; `embed_offset`
+    /// below is how we translate them back.
+    outer_source: &'s str,
     /// Labels accumulated from label-only lines waiting to be attached.
     pending_labels: Vec<String>,
     /// User-defined EQU bindings and FOR counters. Predefined constants
@@ -162,37 +165,36 @@ struct Expander<'p> {
     /// trailing content (e.g. email signatures embedded in `.red`
     /// posts to rec.games.corewar).
     end_seen: bool,
-    /// Non-zero while `expand_embedded_source` is re-running the
-    /// pipeline on a FOR-body substring. In that context spans are
-    /// relative to the substring, not the outer file, so we can't
-    /// derive a valid `source_line`. M1.2 replaces this with a
-    /// body-origin offset that can shift spans back into the outer
-    /// source's coordinate system.
-    embedded_depth: u32,
+    /// Byte offset of the currently-active source slice inside
+    /// `outer_source`. Zero at top level; bumped by `expand_embedded_source`
+    /// to the body's origin when we re-run the pipeline on a FOR body.
+    /// Stacks naturally (we save/restore on entry/exit) so nested FORs
+    /// accumulate offsets correctly.
+    embed_offset: u32,
 }
 
-impl<'p> Expander<'p> {
-    fn new(predefined: &'p PredefinedConstants) -> Self {
+impl<'p, 's> Expander<'p, 's> {
+    fn new(predefined: &'p PredefinedConstants, outer_source: &'s str) -> Self {
         Self {
             predefined,
+            outer_source,
             pending_labels: Vec::new(),
             text_macros: HashMap::new(),
             output: Vec::new(),
             end_seen: false,
-            embedded_depth: 0,
+            embed_offset: 0,
         }
     }
 
-    /// Compute the 1-indexed outer-source line for a span, or `None` if
-    /// the span refers to an embedded FOR-body substring (see
-    /// `embedded_depth`).
+    /// Compute the 1-indexed outer-source line for a span whose
+    /// coordinates are relative to the currently-active source slice.
+    /// At top level this is the identity; inside a FOR body the span
+    /// is shifted by `embed_offset` so it lands in outer_source.
     #[inline]
-    fn source_line_for(&self, source: &str, span: Span) -> Option<u32> {
-        if self.embedded_depth == 0 {
-            Some(span.beginning(source).line())
-        } else {
-            None
-        }
+    fn source_line_for(&self, span: Span) -> Option<u32> {
+        let outer_start = self.embed_offset.saturating_add(span.start);
+        let outer_span = Span { start: outer_start, length: span.length };
+        Some(outer_span.beginning(self.outer_source).line())
     }
 
     /// Look up a macro name, checking predefined constants first (rare but
@@ -262,7 +264,7 @@ impl<'p> Expander<'p> {
                     let mut all_labels = std::mem::take(&mut self.pending_labels);
                     all_labels.extend(leading_labels.iter().cloned());
                     if !all_labels.is_empty() {
-                        let source_line = self.source_line_for(source, *header_span);
+                        let source_line = self.source_line_for(*header_span);
                         self.output.push(ExpandedLine {
                             labels: all_labels,
                             content: ExpandedContent::LabelMarker,
@@ -339,6 +341,12 @@ impl<'p> Expander<'p> {
         }
 
         let body_text = &source[body_span.range()];
+        // `body_span.start` is relative to the current source slice;
+        // `embed_offset` shifts that into outer coordinates. The sum
+        // is where this body starts in `outer_source`, and every span
+        // the embedded pipeline produces is relative to `body_text`,
+        // so we add it on top of that origin to recover outer lines.
+        let body_in_outer = self.embed_offset.saturating_add(body_span.start);
         for iter in 1..=count {
             let previous = counter_name
                 .map(|name| (name.to_string(), self.text_macros.remove(name)));
@@ -347,7 +355,7 @@ impl<'p> Expander<'p> {
                     .insert(name.to_string(), format!("{:02}", iter));
             }
 
-            self.expand_embedded_source(body_text)?;
+            self.expand_embedded_source(body_in_outer, body_text)?;
 
             if let Some((name, prior)) = previous {
                 match prior {
@@ -368,7 +376,18 @@ impl<'p> Expander<'p> {
     /// into `self.output`. State (pending labels, text macros) threads
     /// through so EQUs defined inside the body are visible after and labels
     /// in the body attach to emitted instructions.
-    fn expand_embedded_source(&mut self, source: &str) -> PreprocessorResult<()> {
+    /// Re-run lex→normalise→block-build on `source` (a FOR body
+    /// substring) and fold the results into `self.output`. State
+    /// (pending labels, text macros, embed_offset) threads through.
+    /// `origin_in_outer` is the byte offset of `source` inside
+    /// `outer_source` — spans produced here are relative to `source`
+    /// and get shifted by this value in `source_line_for` so they
+    /// resolve against the original file.
+    fn expand_embedded_source(
+        &mut self,
+        origin_in_outer: u32,
+        source: &str,
+    ) -> PreprocessorResult<()> {
         use super::block_builder::build_blocks;
         use super::lexer::Lexer;
         use super::normalize::NormalizedWarriorFile;
@@ -378,9 +397,10 @@ impl<'p> Expander<'p> {
         let tokens = lexer.tokens();
         let normalized = NormalizedWarriorFile::from_tokens(tokens.clone())?;
         let blocks = build_blocks(&tokens, normalized.lines(), source)?;
-        self.embedded_depth += 1;
+        let saved = self.embed_offset;
+        self.embed_offset = origin_in_outer;
         let result = self.process_blocks(source, &tokens, normalized.lines(), &blocks);
-        self.embedded_depth -= 1;
+        self.embed_offset = saved;
         result
     }
 
@@ -504,7 +524,7 @@ impl<'p> Expander<'p> {
             let mut text = String::with_capacity(body.len());
             self.expand_text_into(&body, &mut visit, &mut text)?;
             let labels = std::mem::take(&mut self.pending_labels);
-            let source_line = self.source_line_for(source, span);
+            let source_line = self.source_line_for(span);
             self.output.push(ExpandedLine {
                 labels,
                 content: ExpandedContent::Instruction { text },
@@ -525,7 +545,7 @@ impl<'p> Expander<'p> {
             PTokenKind::Opcode => {
                 let text = self.render_and_expand_tokens(rest, source)?;
                 let labels = std::mem::take(&mut self.pending_labels);
-                let source_line = self.source_line_for(source, span);
+                let source_line = self.source_line_for(span);
                 self.output.push(ExpandedLine {
                     labels,
                     content: ExpandedContent::Instruction { text },
@@ -552,7 +572,7 @@ impl<'p> Expander<'p> {
                         } else {
                             Some(trimmed.to_string())
                         };
-                        let source_line = self.source_line_for(source, span);
+                        let source_line = self.source_line_for(span);
                         self.output.push(ExpandedLine {
                             labels,
                             content: ExpandedContent::End { expr },
@@ -572,7 +592,7 @@ impl<'p> Expander<'p> {
                         if self.lookup_macro(name).is_some() {
                             let text = self.render_and_expand_tokens(rest, source)?;
                             let labels = std::mem::take(&mut self.pending_labels);
-                            let source_line = self.source_line_for(source, span);
+                            let source_line = self.source_line_for(span);
                             self.output.push(ExpandedLine {
                                 labels,
                                 content: ExpandedContent::Instruction { text },
@@ -606,7 +626,7 @@ impl<'p> Expander<'p> {
         let labels = std::mem::take(&mut self.pending_labels);
         let expanded = self.render_and_expand_tokens(&rest[1..], source)?;
         let expr_text = expanded.trim().to_string();
-        let source_line = self.source_line_for(source, span);
+        let source_line = self.source_line_for(span);
         self.output.push(ExpandedLine {
             labels,
             content: build(expr_text),
@@ -952,15 +972,30 @@ mod tests {
     }
 
     #[test]
-    fn source_line_none_for_for_expanded_lines() {
-        // FOR bodies re-run the pipeline on a substring; until M1.2
-        // adds body-origin shifting, those spans can't be translated
-        // back to outer-source lines. `source_line` must be `None`.
+    fn source_line_tracks_through_for_expansion() {
+        // `for 2` unrolls `mov 0, 0` (line 2) twice; the trailing
+        // `mov 1, 2` is at line 4. Both FOR-expanded instructions
+        // must report the FOR body's original source line.
         let program = expand_source("for 2\nmov 0, 0\nrof\nmov 1, 2\n").unwrap();
         assert_eq!(program.lines.len(), 3);
-        assert_eq!(program.lines[0].source_line, None);
-        assert_eq!(program.lines[1].source_line, None);
-        // The trailing `mov 1, 2` is outside the FOR — must carry its line.
+        assert_eq!(program.lines[0].source_line, Some(2));
+        assert_eq!(program.lines[1].source_line, Some(2));
         assert_eq!(program.lines[2].source_line, Some(4));
+    }
+
+    #[test]
+    fn source_line_tracks_through_nested_for() {
+        // Outer FOR body has body offset in outer source; nested FOR
+        // body offset is relative to that substring. Expander
+        // accumulates offsets on entry to each embedded expansion.
+        let program = expand_source(
+            "for 2\nfor 2\nmov 0, 0\nrof\nrof\n",
+        )
+        .unwrap();
+        // 2 × 2 = 4 instructions, all from line 3.
+        assert_eq!(program.lines.len(), 4);
+        for l in &program.lines {
+            assert_eq!(l.source_line, Some(3));
+        }
     }
 }
