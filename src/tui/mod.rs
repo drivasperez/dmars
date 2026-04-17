@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod input;
 pub mod player;
 pub mod recording;
 pub mod theme;
@@ -16,7 +17,7 @@ pub mod view;
 use std::io::{self, Stdout};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{self, Event, KeyEvent};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -77,18 +78,11 @@ fn event_loop(
     Ok(())
 }
 
-/// M3.1 keymap: just `q`/`Ctrl-C` → quit. M4.1 replaces this with a
-/// full vim-style keymap via `super::input`.
+/// Dispatch a key event to an `Action` and apply it. Unknown keys
+/// fall through silently — the keymap lives in `input::dispatch`.
 fn handle_key(app: &mut App, key: KeyEvent) {
-    if key.kind != KeyEventKind::Press {
-        return;
-    }
-    match key.code {
-        KeyCode::Char('q') | KeyCode::Esc => app.quit(),
-        KeyCode::Char('c') if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => {
-            app.quit()
-        }
-        _ => {}
+    if let Some(action) = input::dispatch(key) {
+        app.apply(action);
     }
 }
 
@@ -131,21 +125,53 @@ mod tests {
 
     #[test]
     fn q_key_sets_should_quit() {
+        use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
-        let k = KeyEvent::new(KeyCode::Char('q'), crossterm::event::KeyModifiers::NONE);
+        let k = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
         handle_key(&mut app, k);
         assert!(app.should_quit);
     }
 
     #[test]
     fn ctrl_c_sets_should_quit() {
+        use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
-        let k = KeyEvent::new(
-            KeyCode::Char('c'),
-            crossterm::event::KeyModifiers::CONTROL,
-        );
+        let k = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         handle_key(&mut app, k);
         assert!(app.should_quit);
+    }
+
+    #[test]
+    fn space_toggles_play() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        use crate::tui::player::Mode;
+        let mut app = imp_vs_dwarf_app();
+        assert_eq!(app.player.mode(), Mode::Paused);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(matches!(app.player.mode(), Mode::Playing { .. }));
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(app.player.mode(), Mode::Paused);
+    }
+
+    #[test]
+    fn dot_steps_forward_and_pauses() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        app.player.play(100.0);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+        assert_eq!(app.player.current_tick(), 1);
+        assert!(!app.player.mode().is_playing());
+    }
+
+    #[test]
+    fn brackets_change_rate() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = imp_vs_dwarf_app();
+        let start_rate = app.current_rate();
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        assert!(app.current_rate() > start_rate);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
+        assert_eq!(app.current_rate(), start_rate);
     }
 
     #[test]
@@ -228,15 +254,6 @@ mod tests {
 
         let ownermap = ownermap_rows(&app);
         insta::assert_snapshot!("ownermap_120x40", ownermap);
-
-        // Character grid is trivially "all ▀ followed by status"
-        // at this size, so we just assert the status line
-        // separately for regressions.
-        let buf = t.backend().buffer().clone();
-        let status: String = (0..buf.area().width)
-            .map(|x| buf[(x, 39)].symbol().to_string())
-            .collect::<String>();
-        insta::assert_snapshot!("status_line_120x40", status.trim_end());
     }
 
     /// Build a compact readable "owner grid": one character per

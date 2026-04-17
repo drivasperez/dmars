@@ -6,10 +6,18 @@
 
 use crate::sim::Cell;
 
+use super::input::Action;
 use super::player::Player;
 
 /// Special owner value meaning "no warrior has claimed this cell".
 pub const NO_OWNER: u8 = u8::MAX;
+
+/// Rate ladder in cycles/sec. `SpeedUp`/`SpeedDown` step through
+/// these. Eight rungs covers "one-at-a-time inspection" to "hit play
+/// and watch the battle resolve" without overwhelming scrolling at
+/// the top end. Default index is the middle rung (100 cps).
+pub const RATE_LADDER: &[f64] = &[1.0, 5.0, 25.0, 100.0, 400.0, 1500.0, 6000.0, 25000.0];
+pub const DEFAULT_RATE_INDEX: usize = 3; // 100 cps
 
 /// Minimal app state for M3. Later milestones will add a focused
 /// warrior index, a cursor cell, an overlay selection, and so on.
@@ -34,6 +42,9 @@ pub struct App {
     /// `refresh`. If it decreases (user seeked back) we reset the
     /// recency state so stale "freshness" doesn't linger.
     last_refresh_tick: u64,
+    /// Index into `RATE_LADDER`. Persists across pause/resume so
+    /// pressing space resumes at the rate the user last chose.
+    rate_index: usize,
 }
 
 impl App {
@@ -55,6 +66,54 @@ impl App {
             last_touched: vec![0; core_size],
             last_frame_core,
             last_refresh_tick: 0,
+            rate_index: DEFAULT_RATE_INDEX,
+        }
+    }
+
+    pub fn current_rate(&self) -> f64 {
+        RATE_LADDER[self.rate_index]
+    }
+
+    /// Apply one `Action`, mutating player + app state as needed.
+    /// Returns nothing — the caller re-renders regardless.
+    pub fn apply(&mut self, action: Action) {
+        use super::player::Mode;
+        match action {
+            Action::Quit => self.should_quit = true,
+            Action::TogglePlay => self.player.toggle_play(self.current_rate()),
+            Action::StepForward(n) => {
+                // Explicit step pauses any ongoing playback so the
+                // next frame doesn't race ahead past the intended
+                // cycle — matches vim-like "discrete action
+                // dominates".
+                self.player.pause();
+                self.player.step_forward(n);
+            }
+            Action::StepBackward(n) => {
+                self.player.pause();
+                self.player.step_backward(n);
+            }
+            Action::SpeedUp => {
+                if self.rate_index + 1 < RATE_LADDER.len() {
+                    self.rate_index += 1;
+                }
+                let r = self.current_rate();
+                if matches!(self.player.mode(), Mode::Playing { .. }) {
+                    self.player.set_rate(r);
+                }
+            }
+            Action::SpeedDown => {
+                if self.rate_index > 0 {
+                    self.rate_index -= 1;
+                }
+                let r = self.current_rate();
+                if matches!(self.player.mode(), Mode::Playing { .. }) {
+                    self.player.set_rate(r);
+                }
+            }
+            Action::Restart => {
+                self.player.restart();
+            }
         }
     }
 

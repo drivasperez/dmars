@@ -17,6 +17,17 @@ use super::app::App;
 use super::player::Mode;
 use core_grid::CoreGrid;
 
+/// Format a cycles-per-second rate compactly. "125", "2.5k", "10k".
+fn fmt_rate(r: f64) -> String {
+    if r >= 10_000.0 {
+        format!("{:.0}k", r / 1000.0)
+    } else if r >= 1000.0 {
+        format!("{:.1}k", r / 1000.0)
+    } else {
+        format!("{r:.0}")
+    }
+}
+
 /// Panel width (characters). Wide enough for a long path truncated
 /// to ~30 chars plus padding. If the terminal is narrower than
 /// grid_min + panel we shrink the grid; if it's narrower than
@@ -64,11 +75,11 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
         Mode::Paused => ("⏸", Style::default().fg(Color::Yellow)),
         Mode::Playing { .. } => ("▶", Style::default().fg(Color::Green)),
     };
-    let rate_str = p
-        .mode()
-        .rate()
-        .map(|r| format!("{r:>5.0}×  "))
-        .unwrap_or_else(|| "      ".to_string());
+    // Show the *configured* rate (from the ladder) so the user sees
+    // it whether or not playback is currently active. Matches the
+    // behaviour of video players where the rate indicator persists
+    // through pauses.
+    let rate_str = format!("{:>5} cps  ", fmt_rate(app.current_rate()));
 
     let (state_text, state_color) = if p.is_finished() {
         ("finished  ", Color::Red)
@@ -82,7 +93,7 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
     let text = Line::from(vec![
         Span::styled(mode_glyph, mode_style),
         Span::raw(" "),
-        Span::raw(rate_str),
+        Span::styled(rate_str, Style::default().fg(Color::DarkGray)),
         Span::styled(
             format!("cycle {}/{}  ", p.current_tick(), p.max_ticks()),
             Style::default().add_modifier(Modifier::BOLD),
@@ -92,7 +103,10 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(Color::DarkGray),
         ),
         Span::styled(state_text, Style::default().fg(state_color)),
-        Span::styled("q quit", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            "space play  , . step  [ ] speed  r restart  q quit",
+            Style::default().fg(Color::DarkGray),
+        ),
     ]);
     frame.render_widget(Paragraph::new(text), area);
 }

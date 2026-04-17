@@ -43,21 +43,28 @@ pub struct GridLayout {
     pub cols: u16,
     /// Character rows drawn (2 cells each).
     pub char_rows: u16,
+    /// Rows to skip from the top of the rect before drawing — pushes
+    /// the grid down so it appears vertically centered when the
+    /// available height exceeds what's needed.
+    pub y_offset: u16,
     /// True if the rect can't display all cells.
     pub truncated: bool,
 }
 
 impl GridLayout {
-    /// Given an area and the target core size, return a layout. The
-    /// policy is "width wins": use all available columns, stretch
-    /// vertically. If not enough height, truncate and flag it.
+    /// Given an area and the target core size, return a layout.
+    /// Policy: use all available columns, compute rows to fit
+    /// core_size, then vertically center within the rect so large
+    /// terminals don't leave a gaping black margin below the grid.
+    /// If more rows are needed than available, truncate and flag.
     pub fn for_area(area: Rect, core_size: usize) -> Self {
         let cols = area.width.max(1);
         let cells_per_char_col = cols as usize * 2;
         let needed_char_rows = core_size.div_ceil(cells_per_char_col) as u16;
         let char_rows = needed_char_rows.min(area.height);
         let truncated = needed_char_rows > area.height;
-        Self { cols, char_rows, truncated }
+        let y_offset = (area.height - char_rows) / 2;
+        Self { cols, char_rows, y_offset, truncated }
     }
 
     /// Number of cells actually visible under this layout.
@@ -94,6 +101,7 @@ impl Widget for CoreGrid<'_> {
         }
 
         let layout = GridLayout::for_area(area, core_size);
+        let start_y = area.y + layout.y_offset;
         for cy in 0..layout.char_rows {
             for cx in 0..layout.cols {
                 // Two simulator cells per terminal cell.
@@ -103,7 +111,7 @@ impl Widget for CoreGrid<'_> {
                     color_for(top_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]),
                     color_for(bot_addr, cells, owners, last_touched, now, &exec_pcs[..exec_n]),
                 );
-                let cell = &mut buf[(area.x + cx, area.y + cy)];
+                let cell = &mut buf[(area.x + cx, start_y + cy)];
                 cell.set_symbol("▀");
                 cell.set_style(Style::default().fg(fg).bg(bg));
             }
@@ -149,6 +157,7 @@ mod tests {
         let lay = GridLayout::for_area(area, 8000);
         assert_eq!(lay.cols, 80);
         assert_eq!(lay.char_rows, 50);
+        assert_eq!(lay.y_offset, 0);
         assert!(!lay.truncated);
         assert!(lay.visible_cells() >= 8000);
     }
@@ -159,6 +168,7 @@ mod tests {
         let lay = GridLayout::for_area(area, 8000);
         assert_eq!(lay.cols, 80);
         assert_eq!(lay.char_rows, 10);
+        assert_eq!(lay.y_offset, 0);
         assert!(lay.truncated);
     }
 
@@ -168,5 +178,16 @@ mod tests {
         assert_eq!(lay.cols, 4);
         assert_eq!(lay.char_rows, 4);
         assert!(lay.truncated);
+    }
+
+    #[test]
+    fn layout_centers_vertically_when_rect_has_slack() {
+        // 150 cols × 89 rows on default 8000 core. Needed rows ≈ 27.
+        // Excess 89 - 27 = 62, half (31) pushes the grid down.
+        let lay = GridLayout::for_area(Rect::new(0, 0, 150, 89), 8000);
+        assert_eq!(lay.cols, 150);
+        assert_eq!(lay.char_rows, 27);
+        assert_eq!(lay.y_offset, 31);
+        assert!(!lay.truncated);
     }
 }

@@ -2,4 +2,4 @@
 source: src/tui/mod.rs
 expression: status.trim_end()
 ---
-⏸       cycle 250/10000  alive 2/2  paused    q quit
+⏸   100 cps  cycle 250/10000  alive 2/2  paused    space play  , . step  [ ] speed  r restart  q quit
