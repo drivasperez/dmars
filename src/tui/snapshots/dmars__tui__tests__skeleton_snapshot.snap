@@ -1,0 +1,7 @@
+---
+source: src/tui/mod.rs
+expression: rendered
+---
+dmars watch — M3.1 skeleton                                 
+cycle 123/10000  alive 2/2                                  
+press q to quit

@@ -42,6 +42,10 @@ enum Command {
     Assemble(AssembleArgs),
     /// Run one or more warriors in the simulator.
     Run(RunArgs),
+    /// Visualise a battle in a ratatui-based TUI (built with
+    /// `--features tui`).
+    #[cfg(feature = "tui")]
+    Watch(RunArgs),
 }
 
 #[derive(clap::Args)]
@@ -109,6 +113,8 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Assemble(args) => run_assemble(&args),
         Command::Run(args) => run_simulator(&args),
+        #[cfg(feature = "tui")]
+        Command::Watch(args) => run_watch(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -613,6 +619,85 @@ fn describe_outcome(r: &RoundResult, sources: &[(PathBuf, ListingOutput)]) -> St
         Outcome::AllDead => "all dead".into(),
         Outcome::NoWarriors => "no warriors".into(),
     }
+}
+
+/// `dmars watch` entry. Assembles + loads warriors like
+/// `run_simulator`, then hands the `Battle` to the TUI player instead
+/// of running it to completion.
+#[cfg(feature = "tui")]
+fn run_watch(args: &RunArgs) -> Result<(), RunError> {
+    use dmars::tui::{self, app::App, player::Player};
+
+    if args.core_size <= 0 || args.core_size > u32::MAX as i64 {
+        return Err(RunError::Config(format!(
+            "core size must be in (0, {}]",
+            u32::MAX
+        )));
+    }
+    let core_size = args.core_size as u32;
+    let cfg = args.assemble_config();
+    let limit_i64 = args.limit()?;
+    if limit_i64 <= 0 || limit_i64 > core_size as i64 {
+        return Err(RunError::Config(format!(
+            "read/write limit must be in (0, {core_size}]"
+        )));
+    }
+    let limit = limit_i64 as u32;
+
+    let mut sources = Vec::with_capacity(args.warriors.len());
+    for path in &args.warriors {
+        let text = fs::read_to_string(path).map_err(|source| RunError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        let listing = assemble_with(&text, cfg)?;
+        sources.push((path.clone(), listing));
+    }
+
+    let positions = resolve_positions(
+        &sources,
+        core_size,
+        args.min_distance,
+        &args.positions,
+        args.checksum_seed,
+        1,
+    )?
+    .into_iter()
+    .next()
+    .ok_or_else(|| RunError::Config("no rounds".into()))?;
+
+    let pspace_size = (args.core_size / 16).max(1) as usize;
+    let pspaces = PSpaceStore::new(pspace_size, core_size);
+    let mut battle = Battle::with_pspaces(
+        core_size as usize,
+        args.max_cycles as u64,
+        args.max_processes as u32,
+        pspaces,
+    );
+    battle.set_limit(limit);
+    for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
+        battle
+            .load(
+                Some(path.display().to_string()),
+                listing,
+                *pos,
+                args.max_length as usize,
+            )
+            .map_err(|e| RunError::Load {
+                path: path.clone(),
+                source: e,
+            })?;
+    }
+
+    // `max_ticks` is max_cycles × warriors in pmars's slot model.
+    let max_ticks = args
+        .max_cycles
+        .saturating_mul(sources.len() as i64)
+        .max(0) as u64;
+    let player = Player::new(battle, 0, max_ticks, 256, 512);
+    let app = App::new(player);
+    tui::run(app).map_err(RunError::Write)?;
+    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]
