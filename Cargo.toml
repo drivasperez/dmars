@@ -3,13 +3,76 @@ name = "dmars"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+# `cdylib` for `wasm-pack` / shared-library consumers, `rlib` so the
+# binary and benches can still link against the library.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["cli"]
+# Command-line front-end. Off in the wasm build because `clap` +
+# `mimalloc` are dead weight (and `mimalloc` doesn't build for
+# `wasm32-unknown-unknown`).
+cli = ["dep:clap", "dep:mimalloc"]
+# Ratatui-based visualiser (`dmars watch`). Implies `cli` because it
+# only exists inside the CLI dispatcher.
+tui = ["cli", "dep:ratatui", "dep:crossterm"]
+# WebAssembly bindings. Builds a JS-ready cdylib exposing the
+# assembler + simulator to the browser.
+wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:console_error_panic_hook", "dep:serde", "dep:serde-wasm-bindgen"]
+
 [dependencies]
+memchr = "2.7.5"
 thiserror = "2.0.15"
+clap = { version = "4.5", features = ["derive"], optional = true }
+mimalloc = { version = "0.1", default-features = false, optional = true }
+ratatui = { version = "0.30", optional = true }
+crossterm = { version = "0.29", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde-wasm-bindgen = { version = "0.6", optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.7", features = ["html_reports"] }
 insta = { version = "1.43.1", features = ["yaml"] }
+proptest = "1.5"
+
+# The binary requires the CLI feature so wasm builds (which pass
+# `--no-default-features`) skip compiling `main.rs`.
+[[bin]]
+name = "dmars"
+path = "src/main.rs"
+required-features = ["cli"]
 
 [[bench]]
-name = "arithmetic_eval"
+name = "ptoken_lexer"
 harness = false
+
+[[bench]]
+name = "assemble"
+harness = false
+
+[[bench]]
+name = "pipeline_stages"
+harness = false
+
+[[bench]]
+name = "simulate"
+harness = false
+
+# Debug info in release builds makes `samply` / `cargo flamegraph` / Instruments
+# produce symbolic traces without disabling any optimisations.
+[profile.release]
+debug = "line-tables-only"
+
+# `wasm-pack` tries to shell out to `wasm-opt` (binaryen) by default.
+# Our sandboxes / CI don't have network access to fetch it, so skip it.
+# Re-enable by setting `wasm-opt = true` once binaryen is vendored.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+[package.metadata.wasm-pack.profile.dev]
+wasm-opt = false
+[package.metadata.wasm-pack.profile.profiling]
+wasm-opt = false

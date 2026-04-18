@@ -1,0 +1,27 @@
+---
+source: src/asm/preprocessor/normalize.rs
+expression: lines
+---
+[
+    "Code @1:1 [0..4] (labels, comment@4)",
+    "Empty @2:1 [empty] (comment@0)",
+    "Empty @3:1 [empty] (comment@0)",
+    "Empty @4:1 [empty] (comment@0)",
+    "FOR @5:1 [0..2] (for:1)",
+    "ROF @9:1 [0..1] (rof:1)",
+    "Empty @10:1 [empty] (comment@0)",
+    "Empty @11:1 [empty]",
+    "EQU @12:1 [0..3] (labels, comment@3, equ:1)",
+    "EQU @13:1 [0..3] (labels, comment@3, equ:1)",
+    "EQU @14:1 [0..3] (labels, comment@3, equ:1)",
+    "Empty @15:1 [empty]",
+    "FOR @16:1 [0..4] (comment@4, for:1)",
+    "ROF @36:1 [0..4] (rof:1)",
+    "Empty @37:1 [empty]",
+    "Code @38:1 [0..3] (labels, comment@3, opcode@1, op:1)",
+    "Code @39:1 [0..3] (labels, comment@3, opcode@1, op:1)",
+    "Empty @40:25 [empty] (comment@0)",
+    "Code @41:1 [0..3] (labels, comment@3, opcode@1, op:1)",
+    "Empty @42:25 [empty] (comment@0)",
+    "Code @43:1 [0..3] (labels, comment@3, opcode@1, op:1)",
+]

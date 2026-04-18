@@ -1,0 +1,26 @@
+---
+source: src/asm/preprocessor/block_builder.rs
+expression: block_displays
+---
+[
+    "[EQU name CDIST| span 189:203]:  12",
+    "[EQU name IVAL| span 204:218]:  42",
+    "[EQU name FIRST| span 219:247]:  scan+OFFSET+IVAL",
+    "[EQU name OFFSET| span 248:268]:  (2*IVAL)",
+    "[EQU name DJNOFF| span 269:285]:  -431",
+    "[EQU name BOMBLEN| span 286:305]:  CDIST+2",
+    "[CODE line 15| span 315:323]: org comp",
+    "[CODE line 17| span 325:349]: scan    sub.f  incr,comp",
+    "[CODE line 18| span 350:382]: comp    cmp.i  FIRST,FIRST-CDIST",
+    "[CODE line 19| span 418:448]: slt.a  #incr-comp+BOMBLEN,comp",
+    "[CODE line 20| span 479:504]: djn.f  scan,<FIRST+DJNOFF",
+    "[CODE line 21| span 546:567]: mov.ab #BOMBLEN,count",
+    "[CODE line 22| span 568:593]: split   mov.i  bomb,>comp",
+    "[CODE line 23| span 624:647]: count   djn.b  split,#0",
+    "[CODE line 24| span 656:676]: sub.ab #BOMBLEN,comp",
+    "[CODE line 25| span 685:701]: jmn.b  scan,scan",
+    "[CODE line 26| span 702:720]: bomb    spl.a  0,0",
+    "[CODE line 27| span 729:747]: mov.i  incr,<count",
+    "[CODE line 28| span 748:778]: incr    dat.f  <0-IVAL,<0-IVAL",
+    "[CODE line 29| span 780:783]: end",
+]

@@ -1,0 +1,5 @@
+---
+source: src/tui/mod.rs
+expression: status.trim_end()
+---
+⏸   100 cps  cycle 250/10000  alive 2/2  paused    Δ2  : palette  space play  , . step  H L jump10%  hjkl cursor  enter

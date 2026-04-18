@@ -1,0 +1,36 @@
+---
+source: src/asm/preprocessor/normalize.rs
+expression: lines
+---
+[
+    "Empty @1:1 [empty] (comment@0)",
+    "Empty @2:1 [empty] (comment@0)",
+    "Empty @3:1 [empty] (comment@0)",
+    "Empty @4:1 [empty] (comment@0)",
+    "Empty @5:1 [empty] (comment@0)",
+    "Empty @6:1 [empty] (comment@0)",
+    "Empty @7:1 [empty] (comment@0)",
+    "Empty @8:1 [empty]",
+    "EQU @9:1 [0..3] (labels, equ:1)",
+    "EQU @10:1 [0..3] (labels, equ:1)",
+    "EQU @11:1 [0..3] (labels, equ:1)",
+    "EQU @12:1 [0..3] (labels, equ:1)",
+    "EQU @13:1 [0..3] (labels, equ:1)",
+    "EQU @14:1 [0..3] (labels, equ:1)",
+    "Empty @15:1 [empty]",
+    "Code @16:9 [0..2] (labels)",
+    "Empty @17:1 [empty]",
+    "Code @18:1 [0..7] (labels, opcode@1, op:1)",
+    "Code @19:1 [0..9] (labels, comment@9, opcode@1, op:1)",
+    "Code @20:9 [0..11] (comment@11, opcode@0, op:1)",
+    "Code @21:9 [0..9] (comment@9, opcode@0, op:1)",
+    "Code @22:9 [0..7] (opcode@0, op:1)",
+    "Code @23:1 [0..8] (labels, comment@8, opcode@1, op:1)",
+    "Code @24:1 [0..8] (labels, opcode@1, op:1)",
+    "Code @25:9 [0..7] (opcode@0, op:1)",
+    "Code @26:9 [0..6] (opcode@0, op:1)",
+    "Code @27:1 [0..7] (labels, opcode@1, op:1)",
+    "Code @28:9 [0..7] (opcode@0, op:1)",
+    "Code @29:1 [0..13] (labels, opcode@1, op:1)",
+    "Code @30:2 [0..1] (labels)",
+]

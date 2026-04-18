@@ -1,0 +1,12 @@
+---
+source: tests/oracle_listing.rs
+description: pmars -A -r 2 warriors/test_eval.red
+expression: raw
+---
+       ORG          0
+       MOV.I  $     1, $     7     
+       MOV.I  $     0, $    10     
+       END
+Warning in line 5: ';assert 123456789012345678901 '
+        Invalid ';assert' parameter
+Number of warnings: 1

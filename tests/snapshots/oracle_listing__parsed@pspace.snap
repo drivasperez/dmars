@@ -1,0 +1,60 @@
+---
+source: tests/oracle_listing.rs
+description: pmars -A -r 2 warriors/pspace.red
+expression: parsed
+---
+ListingOutput {
+    name: None,
+    author: None,
+    length: None,
+    org: Some(
+        Numeric(
+            0,
+        ),
+    ),
+    instructions: [
+        Instruction {
+            label: None,
+            opcode: "JMP",
+            modifier: "B",
+            a_mode: '$',
+            a_value: 0,
+            b_mode: '$',
+            b_value: 0,
+            source_line: None,
+        },
+        Instruction {
+            label: None,
+            opcode: "JMP",
+            modifier: "B",
+            a_mode: '$',
+            a_value: 0,
+            b_mode: '$',
+            b_value: 0,
+            source_line: None,
+        },
+        Instruction {
+            label: None,
+            opcode: "JMP",
+            modifier: "B",
+            a_mode: '$',
+            a_value: 0,
+            b_mode: '$',
+            b_value: 0,
+            source_line: None,
+        },
+        Instruction {
+            label: None,
+            opcode: "JMP",
+            modifier: "B",
+            a_mode: '$',
+            a_value: 0,
+            b_mode: '$',
+            b_value: 0,
+            source_line: None,
+        },
+    ],
+    warnings: [],
+    errors: [],
+    pin: None,
+}

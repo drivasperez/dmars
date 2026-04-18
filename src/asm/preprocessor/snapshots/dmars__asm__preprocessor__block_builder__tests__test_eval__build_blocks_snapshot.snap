@@ -1,0 +1,8 @@
+---
+source: src/asm/preprocessor/block_builder.rs
+expression: block_displays
+---
+[
+    "[CODE line 12| span 419:453]: mov 1 && 3 -2*1 - 0 || 1, 0-2*2+11",
+    "[CODE line 13| span 454:469]: mov 0, 0-2/2+11",
+]

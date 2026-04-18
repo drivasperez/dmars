@@ -1,2 +1,9 @@
 /target
 profile.json.gz
+__pycache__/
+*.pyc
+.DS_Store
+
+# wasm-pack output — regenerated from `wasm-pack build`.
+/site/pkg/
+node_modules/

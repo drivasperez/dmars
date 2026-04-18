@@ -1,0 +1,40 @@
+---
+source: src/tui/mod.rs
+expression: panel.trim_end()
+---
+█ imp  (off-code)                               
+   1 MOV.I $0, $1                               
+   2 END                                        
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+█ imp                                           
+PC 125  pool 1                                  
+MOV.I  $0      $1                               
+(only process)                                  
+pos 0  len 1                                    
+                                                
+█ dwarf                                         
+PC 202  pool 1                                  
+JMP.B  $7998   #0                               
+(only process)                                  
+pos 200  len 4
