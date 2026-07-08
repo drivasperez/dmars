@@ -161,6 +161,14 @@ impl Player {
     ) -> Self {
         assert!(snapshot_interval > 0, "snapshot_interval must be > 0");
         assert!(ring_capacity >= 1, "ring_capacity must be >= 1");
+        // The player attributes cell ownership (and detects write
+        // breakpoints) from the core's write log, which is off by
+        // default. Enable it before the first clone so every snapshot
+        // and replayed battle inherits the flag.
+        let mut battle = battle;
+        battle
+            .core_mut()
+            .set_write_logging(crate::sim::WriteLogging::Enabled);
         let initial = battle.clone();
         let core_size = battle.core().size();
 

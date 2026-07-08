@@ -5,20 +5,34 @@
 use crate::asm::listing::{ListingOutput, OrgTarget};
 use crate::sim::cell::{Cell, CellDecodeError, cell_from_instruction};
 
+/// Whether [`Core::set`] records written addresses into the write log.
+///
+/// Logging exists for observers that need per-step write attribution
+/// (the TUI player and the wasm bindings); those callers clear the log
+/// every step, so it stays small. Headless paths (CLI `run`, benches,
+/// tests) never read the log — and never clear it, so an always-on log
+/// would grow by one entry per core write for an entire round
+/// (megabytes of pushes + reallocs at ~75M instructions/sec, measured
+/// at ~12% of round time). Logging therefore defaults to `Disabled`
+/// and interactive front-ends opt in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteLogging {
+    Disabled,
+    Enabled,
+}
+
 #[derive(Debug, Clone)]
 pub struct Core {
     cells: Vec<Cell>,
-    /// Append-only log of addresses written via `set`. Not part of
-    /// simulation semantics — it exists so the TUI's per-step
-    /// attribution can see writes that don't change the bit pattern
-    /// (two imps writing the identical MOV.I over each other's
-    /// cells would otherwise look like no-ops to a diff-based
-    /// observer). Clear it between the intervals you care about
-    /// via [`Core::clear_write_log`]; headless sim paths don't
-    /// read it, so the only cost is a single `Vec::push` per write.
-    /// At 25 kcps with ~2 writes/step that's ~50 k pushes/sec ≈
-    /// negligible.
+    /// Append-only log of addresses written via `set` while `logging`
+    /// is `Enabled`. Not part of simulation semantics — it exists so
+    /// the TUI's per-step attribution can see writes that don't
+    /// change the bit pattern (two imps writing the identical MOV.I
+    /// over each other's cells would otherwise look like no-ops to a
+    /// diff-based observer). Clear it between the intervals you care
+    /// about via [`Core::clear_write_log`].
     write_log: Vec<u32>,
+    logging: WriteLogging,
 }
 
 // Two `Core`s are equal iff their cell arrays are. The `write_log`
@@ -38,8 +52,16 @@ impl Core {
         assert!(core_size > 0, "core_size must be positive");
         Self {
             cells: vec![Cell::INITIAL; core_size],
-            write_log: Vec::with_capacity(8),
+            write_log: Vec::new(),
+            logging: WriteLogging::Disabled,
         }
+    }
+
+    /// Switch write logging on or off. The flag survives `clone`, so
+    /// enable it before snapshotting (the TUI player does this once
+    /// at construction and every replayed clone inherits it).
+    pub fn set_write_logging(&mut self, logging: WriteLogging) {
+        self.logging = logging;
     }
 
     pub fn size(&self) -> usize {
@@ -58,7 +80,9 @@ impl Core {
     #[inline]
     pub fn set(&mut self, addr: u32, cell: Cell) {
         self.cells[addr as usize] = cell;
-        self.write_log.push(addr);
+        if self.logging == WriteLogging::Enabled {
+            self.write_log.push(addr);
+        }
     }
 
     /// Addresses written since the last `clear_write_log` (or since
@@ -190,6 +214,7 @@ mod tests {
     #[test]
     fn set_identical_value_still_logs_the_write() {
         let mut core = Core::new(16);
+        core.set_write_logging(WriteLogging::Enabled);
         let cell = Cell::INITIAL;
         core.set(5, cell);
         core.set(5, cell); // same bit pattern
@@ -197,9 +222,32 @@ mod tests {
         assert_eq!(core.write_log(), &[5, 5, 5]);
     }
 
+    /// Regression: logging defaults to `Disabled` so headless paths
+    /// (CLI run, benches) don't accumulate an unbounded log — an
+    /// always-on push in `set` measured at ~12% of round time.
+    #[test]
+    fn write_logging_is_off_by_default() {
+        let mut core = Core::new(16);
+        core.set(5, Cell::INITIAL);
+        core.set(6, Cell::INITIAL);
+        assert!(core.write_log().is_empty());
+    }
+
+    /// The logging flag survives `clone` — the TUI player relies on
+    /// this for its snapshot/replay battles.
+    #[test]
+    fn write_logging_flag_survives_clone() {
+        let mut core = Core::new(16);
+        core.set_write_logging(WriteLogging::Enabled);
+        let mut cloned = core.clone();
+        cloned.set(1, Cell::INITIAL);
+        assert_eq!(cloned.write_log(), &[1]);
+    }
+
     #[test]
     fn clear_write_log_resets_but_keeps_cells() {
         let mut core = Core::new(16);
+        core.set_write_logging(WriteLogging::Enabled);
         core.set(3, Cell::INITIAL);
         assert_eq!(core.write_log(), &[3]);
         core.clear_write_log();
@@ -214,6 +262,7 @@ mod tests {
         // on this for replay equivalence.
         let mut a = Core::new(16);
         let b = Core::new(16);
+        a.set_write_logging(WriteLogging::Enabled);
         a.set(2, Cell::INITIAL);
         a.set(2, Cell::INITIAL);
         assert_eq!(a.write_log(), &[2, 2]);

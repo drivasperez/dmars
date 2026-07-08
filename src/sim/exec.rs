@@ -63,6 +63,11 @@ impl Operand {
 /// `cs`, the fold is a no-op and `fold()` collapses to plain `add_mod`.
 /// Smaller limits restrict the accessible range to `[pc - limit/2,
 /// pc + limit/2]` modulo core size (pmars's `foldr`/`foldw`, sim.c:221).
+// `inline(always)`: called twice per executed instruction with seven
+// arguments and a 12-byte struct return; too big for LLVM's default
+// inlining threshold but hot enough that keeping it out-of-line costs
+// ~13% of round time (operand spills + missed const-prop into `step`).
+#[inline(always)]
 fn eval_operand(
     core: &mut Core,
     pc: u32,
@@ -386,6 +391,10 @@ fn exec_stp(pspace: &mut PSpaceView<'_>, modifier: Modifier, ir: Cell, a: &Opera
     pspace.write(index, value);
 }
 
+// `inline(always)`: MOV is the most common opcode in real warriors and
+// LLVM leaves this out-of-line by default; inlining it into `step`'s
+// dispatch is worth a measured 2-3% of round time.
+#[inline(always)]
 fn exec_mov(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand) {
     if modifier == Modifier::I {
         // Whole-cell copy with a quirk: pmars copies opcode/modes from

@@ -341,6 +341,18 @@ mod tests {
         assert_eq!(r.cycles, 1);
     }
 
+    /// Regression: a headless round must not accumulate write-log
+    /// entries — logging is opt-in for interactive observers, and an
+    /// always-on log grew unbounded over a round (~12% of round time).
+    #[test]
+    fn headless_run_leaves_write_log_empty() {
+        let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
+        let mut battle = Battle::new(8000, 1000, 8);
+        battle.load(None, &imp, 0, 100).unwrap();
+        let _ = battle.run();
+        assert!(battle.core().write_log().is_empty());
+    }
+
     #[test]
     fn imp_survives_max_cycles() {
         let listing = assemble("MOV.I $0, $1\nEND\n").unwrap();

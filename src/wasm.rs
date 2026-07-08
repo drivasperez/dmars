@@ -241,8 +241,14 @@ impl Battle {
         } else {
             max_processes
         };
+        let mut sim = SimBattle::new(cs as usize, mc, mp);
+        // The JS renderer attributes cell ownership from `lastWrites`,
+        // which reads the core's write log — off by default because
+        // headless paths don't want to pay for it.
+        sim.core_mut()
+            .set_write_logging(crate::sim::WriteLogging::Enabled);
         Battle {
-            sim: SimBattle::new(cs as usize, mc, mp),
+            sim,
             core_size: cs,
             max_cycles: mc,
             cycles_done: 0,

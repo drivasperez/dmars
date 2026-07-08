@@ -20,7 +20,7 @@ pub mod warrior;
 
 pub use battle::{Battle, Outcome, RoundResult, run_round};
 pub use cell::{Cell, Mode, Modifier, Op};
-pub use core::{Core, LoadError, LoadedWarrior};
+pub use core::{Core, LoadError, LoadedWarrior, WriteLogging};
 pub use exec::{StepOutcome, disassemble, step};
 pub use pspace::{PSpaceStore, PSpaceView};
 pub use warrior::Warrior;
