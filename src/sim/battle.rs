@@ -285,7 +285,11 @@ impl Battle {
             w.last_result = v;
             self.pspaces.set_last_result(i, v);
         }
-        RoundResult { outcome, cycles, survivors }
+        RoundResult {
+            outcome,
+            cycles,
+            survivors,
+        }
     }
 }
 

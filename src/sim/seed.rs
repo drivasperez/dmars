@@ -38,13 +38,10 @@ pub fn checksum_warriors(
             // pmars packs opcode = (op << 3) | modifier into the cell's
             // opcode byte. Our internal `Op` enum intentionally mirrors
             // the pmars order, so the numeric values line up.
-            let opcode_byte =
-                ((cell.op() as u8 as i32) << 3) | (cell.modifier() as u8 as i32);
+            let opcode_byte = ((cell.op() as u8 as i32) << 3) | (cell.modifier() as u8 as i32);
             checksum = checksum.wrapping_add(bump(opcode_byte, &mut shuffle));
-            checksum =
-                checksum.wrapping_add(bump(pmars_mode_byte(cell.a_mode()), &mut shuffle));
-            checksum =
-                checksum.wrapping_add(bump(pmars_mode_byte(cell.b_mode()), &mut shuffle));
+            checksum = checksum.wrapping_add(bump(pmars_mode_byte(cell.a_mode()), &mut shuffle));
+            checksum = checksum.wrapping_add(bump(pmars_mode_byte(cell.b_mode()), &mut shuffle));
             checksum = checksum.wrapping_add(bump(cell.a as i32, &mut shuffle));
             checksum = checksum.wrapping_add(bump(cell.b as i32, &mut shuffle));
         }

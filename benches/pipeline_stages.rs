@@ -72,14 +72,8 @@ fn stage_benches(c: &mut Criterion) {
                 let tokens = lex.tokens();
                 let norm = NormalizedWarriorFile::from_tokens(tokens.clone()).unwrap();
                 let blocks = build_blocks(&tokens, norm.lines(), s).unwrap();
-                expander::expand_with_predefined(
-                    s,
-                    &blocks,
-                    &tokens,
-                    norm.lines(),
-                    &predefined,
-                )
-                .unwrap()
+                expander::expand_with_predefined(s, &blocks, &tokens, norm.lines(), &predefined)
+                    .unwrap()
             })
         });
 

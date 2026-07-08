@@ -80,7 +80,10 @@ fn pretty_trace_contains_core_dump_and_summary() {
     ]);
     assert!(ok, "dmars run -o trace failed");
     assert!(stdout.contains("core[0..8]:"), "no core dump: {stdout}");
-    assert!(stdout.contains("execution:"), "no execution header: {stdout}");
+    assert!(
+        stdout.contains("execution:"),
+        "no execution header: {stdout}"
+    );
     assert!(stdout.contains("summary:"), "no summary: {stdout}");
     // Each step line should include a disassembled opcode.
     assert!(stdout.contains("cycle "), "no cycle lines: {stdout}");
@@ -139,7 +142,10 @@ fn trace_warrior_filter_suppresses_other_steps() {
     ]);
     assert!(ok);
     // Only warrior 0 step events.
-    assert!(stdout.contains(r#""warrior":0,"pc":"#), "no W0 steps: {stdout}");
+    assert!(
+        stdout.contains(r#""warrior":0,"pc":"#),
+        "no W0 steps: {stdout}"
+    );
     assert!(
         !stdout.contains(r#""type":"step","cycle":0,"warrior":1"#),
         "W1 step events leaked past filter: {stdout}"
@@ -149,16 +155,7 @@ fn trace_warrior_filter_suppresses_other_steps() {
 #[test]
 fn break_on_pc_rejects_out_of_range_warrior() {
     let w = warriors_dir().join("aeka.red").display().to_string();
-    let (ok, _, stderr) = run(&[
-        "run",
-        &w,
-        "-r",
-        "1",
-        "-o",
-        "events",
-        "--break-on-pc",
-        "5:9",
-    ]);
+    let (ok, _, stderr) = run(&["run", &w, "-r", "1", "-o", "events", "--break-on-pc", "5:9"]);
     assert!(!ok, "expected failure for out-of-range warrior id");
     assert!(
         stderr.contains("out of range") || stderr.contains("loaded"),

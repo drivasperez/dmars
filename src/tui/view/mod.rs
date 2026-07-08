@@ -68,10 +68,10 @@ pub fn render(frame: &mut Frame, app: &App) {
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Min(0),     // body (grid + panel)
-            Constraint::Length(1),  // event ticker
-            Constraint::Length(1),  // scrubber
-            Constraint::Length(1),  // status bar
+            Constraint::Min(0),    // body (grid + panel)
+            Constraint::Length(1), // event ticker
+            Constraint::Length(1), // scrubber
+            Constraint::Length(1), // status bar
         ])
         .split(area);
     let body = outer[0];
@@ -97,10 +97,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         if panel_col.height > warrior_rows + MIN_WARRIOR_LIST_ROWS {
             let split = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Min(0),
-                    Constraint::Length(warrior_rows),
-                ])
+                .constraints([Constraint::Min(0), Constraint::Length(warrior_rows)])
                 .split(panel_col);
             source_panel::render(frame, split[0], app);
             warrior_panel::render(frame, split[1], app);
@@ -206,4 +203,3 @@ fn render_status_line(frame: &mut Frame, area: Rect, app: &App) {
     let text = Line::from(spans);
     frame.render_widget(Paragraph::new(text), area);
 }
-

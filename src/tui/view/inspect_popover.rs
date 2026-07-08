@@ -39,7 +39,12 @@ pub fn render(frame: &mut Frame, outer: Rect, app: &App) {
     }
     let x = outer.x + (outer.width - w) / 2;
     let y = outer.y + (outer.height - h) / 2;
-    let area = Rect { x, y, width: w, height: h };
+    let area = Rect {
+        x,
+        y,
+        width: w,
+        height: h,
+    };
 
     // Clear first so underlying core-grid half-blocks don't bleed
     // through the popup's transparent gaps.
@@ -76,10 +81,7 @@ pub fn render(frame: &mut Frame, outer: Rect, app: &App) {
 
     let lines = vec![
         Line::from(vec![
-            Span::styled(
-                "Address  ",
-                Style::default().fg(Color::DarkGray),
-            ),
+            Span::styled("Address  ", Style::default().fg(Color::DarkGray)),
             Span::styled(
                 format!("{addr}  (0x{addr:04X})"),
                 Style::default().add_modifier(Modifier::BOLD),
@@ -112,7 +114,11 @@ pub fn render(frame: &mut Frame, outer: Rect, app: &App) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(" inspect ")
-        .title_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        );
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 

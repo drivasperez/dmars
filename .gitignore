@@ -6,4 +6,6 @@ __pycache__/
 
 # wasm-pack output — regenerated from `wasm-pack build`.
 /site/pkg/
+# Assembled static site — regenerated from `site/build.sh`.
+/site/dist/
 node_modules/

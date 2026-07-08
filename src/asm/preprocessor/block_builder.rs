@@ -189,7 +189,11 @@ pub fn build_blocks(
                 };
 
                 let for_block = Block::For {
-                    counter_name: if idx_name.is_empty() { None } else { Some(idx_name) },
+                    counter_name: if idx_name.is_empty() {
+                        None
+                    } else {
+                        Some(idx_name)
+                    },
                     leading_labels,
                     count_expr,
                     header_span: line.span,
@@ -575,7 +579,10 @@ mod tests {
                 body_content.contains("for INNER"),
                 "Body should contain nested FOR"
             );
-            assert!(body_content.contains("rof"), "Body should contain inner ROF");
+            assert!(
+                body_content.contains("rof"),
+                "Body should contain inner ROF"
+            );
         }
     }
 }

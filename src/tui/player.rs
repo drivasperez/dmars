@@ -313,7 +313,10 @@ impl Player {
     /// cycles across resumes.
     pub fn play(&mut self, rate_cps: f64) {
         assert!(rate_cps > 0.0, "rate_cps must be positive");
-        self.mode = Mode::Playing { rate_cps, accum: 0.0 };
+        self.mode = Mode::Playing {
+            rate_cps,
+            accum: 0.0,
+        };
     }
 
     pub fn toggle_play(&mut self, default_rate_cps: f64) {
@@ -451,7 +454,11 @@ impl Player {
     /// real-time delta `dt` at the current rate earns. Paused is a
     /// no-op. Returns the integer ticks consumed this call.
     pub fn tick(&mut self, dt: Duration) -> u64 {
-        let Mode::Playing { rate_cps, mut accum } = self.mode else {
+        let Mode::Playing {
+            rate_cps,
+            mut accum,
+        } = self.mode
+        else {
             return 0;
         };
         accum += dt.as_secs_f64() * rate_cps;
@@ -466,7 +473,10 @@ impl Player {
             // Hit a terminal state — reset accum so we don't keep
             // accumulating fractional cycles forever.
             if let Mode::Playing { rate_cps, .. } = self.mode {
-                self.mode = Mode::Playing { rate_cps, accum: 0.0 };
+                self.mode = Mode::Playing {
+                    rate_cps,
+                    accum: 0.0,
+                };
             }
         }
         advanced
@@ -494,10 +504,7 @@ impl Player {
                 // use it to flash the just-ran instruction even
                 // when the op doesn't write (JMP, SPL without a
                 // free slot, NOP, …).
-                let executed_pc = self
-                    .battle
-                    .step_one(wid)
-                    .map(|(pc, _, _)| pc);
+                let executed_pc = self.battle.step_one(wid).map(|(pc, _, _)| pc);
                 self.current_tick += 1;
                 self.last_step_wid = Some(wid as u8);
 
@@ -527,14 +534,22 @@ impl Player {
                 // to N (continuation), N+1 (SPL), or 0 (died).
                 let pool_after = self.battle.warriors()[wid].processes();
                 if pool_after == 0 {
-                    self.push_event(Event { tick: now, wid: Some(wid8), kind: EventKind::Death });
+                    self.push_event(Event {
+                        tick: now,
+                        wid: Some(wid8),
+                        kind: EventKind::Death,
+                    });
                 } else if pool_after >= pool_before {
                     // Pre-step pool included the one that just ran.
                     // pool_after == pool_before means continuation
                     // (popped 1 and pushed 1); > means SPL pushed a
                     // second continuation.
                     if pool_after > pool_before {
-                        self.push_event(Event { tick: now, wid: Some(wid8), kind: EventKind::Split });
+                        self.push_event(Event {
+                            tick: now,
+                            wid: Some(wid8),
+                            kind: EventKind::Split,
+                        });
                     }
                 }
 
@@ -581,7 +596,11 @@ impl Player {
 
                 if Self::battle_finished(&self.battle) {
                     if !self.finished {
-                        self.push_event(Event { tick: now, wid: None, kind: EventKind::RoundEnd });
+                        self.push_event(Event {
+                            tick: now,
+                            wid: None,
+                            kind: EventKind::RoundEnd,
+                        });
                     }
                     self.finished = true;
                 }
@@ -612,10 +631,8 @@ mod tests {
 
     fn imp_vs_dwarf() -> Battle {
         let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
-        let dwarf = assemble(
-            "ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n",
-        )
-        .unwrap();
+        let dwarf =
+            assemble("ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n").unwrap();
         let mut b = Battle::new(8000, 10_000, 64);
         b.load(Some("imp".into()), &imp, 0, 100).unwrap();
         b.load(Some("dwarf".into()), &dwarf, 200, 100).unwrap();
@@ -841,10 +858,8 @@ mod property_tests {
 
     fn two_warrior_battle() -> Battle {
         let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
-        let dwarf = assemble(
-            "ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n",
-        )
-        .unwrap();
+        let dwarf =
+            assemble("ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n").unwrap();
         let mut b = Battle::new(8000, 10_000, 64);
         b.load(Some("imp".into()), &imp, 0, 100).unwrap();
         b.load(Some("dwarf".into()), &dwarf, 200, 100).unwrap();

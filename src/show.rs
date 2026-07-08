@@ -8,13 +8,13 @@ pub trait Show {
     /// Convenience method to format as a string
     fn show_string(&self, source: &str) -> String {
         struct ShowWrapper<'a, T: Show + ?Sized>(&'a T, &'a str);
-        
+
         impl<'a, T: Show + ?Sized> std::fmt::Display for ShowWrapper<'a, T> {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 self.0.show(f, self.1)
             }
         }
-        
+
         format!("{}", ShowWrapper(self, source))
     }
 }

@@ -7,8 +7,11 @@ fn main() {
     while let Some(d) = stack.pop() {
         for e in fs::read_dir(&d).unwrap().flatten() {
             let p = e.path();
-            if p.is_dir() { stack.push(p); }
-            else if p.extension().and_then(|s| s.to_str()) == Some("red") { paths.push(p); }
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().and_then(|s| s.to_str()) == Some("red") {
+                paths.push(p);
+            }
         }
     }
     paths.sort();

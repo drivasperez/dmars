@@ -27,7 +27,10 @@ fn warrior(name: &str) -> PathBuf {
 }
 
 fn icws88_config() -> Config {
-    Config { icws88: true, ..Config::default() }
+    Config {
+        icws88: true,
+        ..Config::default()
+    }
 }
 
 #[test]
@@ -51,7 +54,12 @@ fn dwarf88_assembles_identically() {
         dmars.instructions.len(),
         pmars.instructions.len()
     );
-    for (i, (d, p)) in dmars.instructions.iter().zip(&pmars.instructions).enumerate() {
+    for (i, (d, p)) in dmars
+        .instructions
+        .iter()
+        .zip(&pmars.instructions)
+        .enumerate()
+    {
         assert_eq!(d.opcode, p.opcode, "dwarf88[{i}]: opcode");
         assert_eq!(d.a_mode, p.a_mode, "dwarf88[{i}]: a_mode");
         assert_eq!(d.a_value, p.a_value, "dwarf88[{i}]: a_value");
@@ -88,7 +96,10 @@ fn rave_is_rejected_by_both_under_icws88() {
     let src = std::fs::read_to_string(&path).expect("read warrior");
     let err = assemble_with(&src, icws88_config()).unwrap_err();
     assert!(
-        matches!(err, AssembleError::Encode(dmars::asm::encoder::EncodeError::Icws88(_))),
+        matches!(
+            err,
+            AssembleError::Encode(dmars::asm::encoder::EncodeError::Icws88(_))
+        ),
         "expected Icws88 error, got {err:?}"
     );
 }

@@ -55,6 +55,8 @@ body {
   display: flex;
   gap: 10px;
   align-items: baseline;
+  color: inherit;
+  text-decoration: none;
 }
 .brand-mark {
   color: var(--accent);

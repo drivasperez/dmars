@@ -80,10 +80,7 @@ fn corpus_throughput(c: &mut Criterion) {
 
     // Pre-chunk paths so the timed region is just the spawn loop, not
     // slicing work.
-    let batched: Vec<Vec<PathBuf>> = paths
-        .chunks(PMARS_BATCH_SIZE)
-        .map(|c| c.to_vec())
-        .collect();
+    let batched: Vec<Vec<PathBuf>> = paths.chunks(PMARS_BATCH_SIZE).map(|c| c.to_vec()).collect();
     group.bench_function("pmars_503_batched_20_per_spawn", |b| {
         b.iter(|| {
             for chunk in &batched {

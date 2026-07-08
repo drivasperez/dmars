@@ -86,7 +86,10 @@ pub fn positions_for_nwarrior_battle(
     core_size: u32,
     separation: u32,
 ) -> (Vec<u32>, i32) {
-    assert!(n_warriors >= 2, "use positions_for_2warrior_battle for n < 3");
+    assert!(
+        n_warriors >= 2,
+        "use positions_for_2warrior_battle for n < 3"
+    );
     let mut positions = vec![0u32; n_warriors];
     let (ok, seed) = posit(&mut positions, seed, core_size, separation);
     if ok {
@@ -100,12 +103,7 @@ pub fn positions_for_nwarrior_battle(
 const POSIT_RETRIES1: u32 = 20;
 const POSIT_RETRIES2: u32 = 4;
 
-fn posit(
-    positions: &mut [u32],
-    mut seed: i32,
-    core_size: u32,
-    separation: u32,
-) -> (bool, i32) {
+fn posit(positions: &mut [u32], mut seed: i32, core_size: u32, separation: u32) -> (bool, i32) {
     let n = positions.len();
     let range = (core_size as i32) + 1 - 2 * (separation as i32);
     let sep = separation as i64;
@@ -149,12 +147,7 @@ fn posit(
     (true, seed)
 }
 
-fn npos(
-    positions: &mut [u32],
-    mut seed: i32,
-    core_size: u32,
-    separation: u32,
-) -> i32 {
+fn npos(positions: &mut [u32], mut seed: i32, core_size: u32, separation: u32) -> i32 {
     let n = positions.len();
     let room = (core_size as i32) - (separation as i32) * (n as i32) + 1;
 
@@ -171,8 +164,8 @@ fn npos(
     }
     // Spread so consecutive warriors are at least `separation` apart.
     let mut spread = separation;
-    for i in 1..n {
-        positions[i] += spread;
+    for pos in positions.iter_mut().skip(1) {
+        *pos += spread;
         spread += separation;
     }
     // Partial Fisher–Yates shuffle over [1, n-1].

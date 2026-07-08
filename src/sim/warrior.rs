@@ -134,7 +134,11 @@ mod tests {
     use super::*;
 
     fn loaded(start_pc: u32) -> LoadedWarrior {
-        LoadedWarrior { position: 0, length: 1, start_pc }
+        LoadedWarrior {
+            position: 0,
+            length: 1,
+            start_pc,
+        }
     }
 
     #[test]

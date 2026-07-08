@@ -32,16 +32,30 @@ fn compare_with_limit(w1: &str, w2: &str, position: u32, rounds: u32, limit: u32
 }
 
 #[test]
-fn aeka_vs_flashpaper_r1000() { compare_with_limit("aeka", "flashpaper", 3000, 1, 1000); }
+fn aeka_vs_flashpaper_r1000() {
+    compare_with_limit("aeka", "flashpaper", 3000, 1, 1000);
+}
 #[test]
-fn aeka_vs_flashpaper_r2000() { compare_with_limit("aeka", "flashpaper", 3000, 1, 2000); }
+fn aeka_vs_flashpaper_r2000() {
+    compare_with_limit("aeka", "flashpaper", 3000, 1, 2000);
+}
 #[test]
-fn aeka_vs_flashpaper_r500_r5() { compare_with_limit("aeka", "flashpaper", 3000, 5, 500); }
+fn aeka_vs_flashpaper_r500_r5() {
+    compare_with_limit("aeka", "flashpaper", 3000, 5, 500);
+}
 #[test]
-fn rave_vs_aeka_r1000() { compare_with_limit("rave", "aeka", 3000, 1, 1000); }
+fn rave_vs_aeka_r1000() {
+    compare_with_limit("rave", "aeka", 3000, 1, 1000);
+}
 #[test]
-fn rave_vs_flashpaper_r2000_r3() { compare_with_limit("rave", "flashpaper", 5000, 3, 2000); }
+fn rave_vs_flashpaper_r2000_r3() {
+    compare_with_limit("rave", "flashpaper", 5000, 3, 2000);
+}
 #[test]
-fn validate_vs_aeka_r4000() { compare_with_limit("validate", "aeka", 1500, 1, 4000); }
+fn validate_vs_aeka_r4000() {
+    compare_with_limit("validate", "aeka", 1500, 1, 4000);
+}
 #[test]
-fn flashpaper_vs_aeka_r800_r5() { compare_with_limit("flashpaper", "aeka", 2500, 5, 800); }
+fn flashpaper_vs_aeka_r800_r5() {
+    compare_with_limit("flashpaper", "aeka", 2500, 5, 800);
+}

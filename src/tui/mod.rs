@@ -18,8 +18,8 @@ use std::io::{self, Stdout};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEvent, MouseButton,
-    MouseEvent, MouseEventKind,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEvent, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -45,7 +45,11 @@ pub fn run(app: App) -> io::Result<()> {
 
     // Always restore the terminal, even if the loop errored.
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
     terminal.show_cursor()?;
 
     result
@@ -55,10 +59,7 @@ pub fn run(app: App) -> io::Result<()> {
 /// tiny (read battle state + render a few widgets).
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
-fn event_loop(
-    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-    mut app: App,
-) -> io::Result<()> {
+fn event_loop(terminal: &mut Terminal<CrosstermBackend<Stdout>>, mut app: App) -> io::Result<()> {
     let mut last_tick = Instant::now();
     loop {
         app.refresh();
@@ -106,10 +107,7 @@ fn handle_mouse(app: &mut App, me: MouseEvent) {
 /// Snapshot tests call this, assert on the resulting buffer, and
 /// never touch the real TTY.
 #[cfg(test)]
-pub(crate) fn render_once(
-    terminal: &mut Terminal<ratatui::backend::TestBackend>,
-    app: &App,
-) {
+pub(crate) fn render_once(terminal: &mut Terminal<ratatui::backend::TestBackend>, app: &App) {
     terminal.draw(|f| view::render(f, app)).unwrap();
 }
 
@@ -124,8 +122,7 @@ mod tests {
         use crate::tui::app::WarriorSource;
 
         let imp_src = "MOV.I $0, $1\nEND\n";
-        let dwarf_src =
-            "ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n";
+        let dwarf_src = "ADD.AB #4, $3\nMOV.AB #0, @2\nJMP.B $-2, #0\nDAT.F #0, #0\nEND\n";
         let imp = assemble(imp_src).unwrap();
         let dwarf = assemble(dwarf_src).unwrap();
         let mut b = Battle::new(8000, 1000, 64);
@@ -172,13 +169,19 @@ mod tests {
 
     #[test]
     fn space_toggles_play() {
-        use crossterm::event::{KeyCode, KeyModifiers};
         use crate::tui::player::Mode;
+        use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         assert_eq!(app.player.mode(), Mode::Paused);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+        );
         assert!(matches!(app.player.mode(), Mode::Playing { .. }));
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+        );
         assert_eq!(app.player.mode(), Mode::Paused);
     }
 
@@ -187,7 +190,10 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         app.player.play(100.0);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE),
+        );
         assert_eq!(app.player.current_tick(), 1);
         assert!(!app.player.mode().is_playing());
     }
@@ -197,9 +203,15 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         let start_rate = app.current_rate();
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE),
+        );
         assert!(app.current_rate() > start_rate);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE),
+        );
         assert_eq!(app.current_rate(), start_rate);
     }
 
@@ -208,9 +220,15 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         // max_ticks = 10_000, so 10% = 1000 cycles.
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE),
+        );
         assert_eq!(app.player.current_tick(), 1000);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('H'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('H'), KeyModifiers::NONE),
+        );
         assert_eq!(app.player.current_tick(), 0);
     }
 
@@ -220,11 +238,17 @@ mod tests {
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(500);
         // Enter goto mode: buffer starts empty.
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        );
         assert_eq!(app.input_mode(), crate::tui::input::InputMode::Goto);
         // Type "100".
         for c in ['1', '0', '0'] {
-            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            handle_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
         }
         assert_eq!(app.goto_buffer(), "100");
         // Commit.
@@ -241,7 +265,10 @@ mod tests {
         let mut app = imp_vs_dwarf_app();
         app.set_grid_cols_hint(40);
         assert!(!app.cursor_visible());
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
+        );
         assert!(app.cursor_visible());
         assert_eq!(app.cursor_addr(), 0);
     }
@@ -252,16 +279,31 @@ mod tests {
         let mut app = imp_vs_dwarf_app();
         app.set_grid_cols_hint(40);
         // Surface the cursor with a priming keystroke.
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
+        );
         assert_eq!(app.cursor_addr(), 0);
         // Subsequent keys now move it.
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
+        );
         assert_eq!(app.cursor_addr(), 1);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        );
         assert_eq!(app.cursor_addr(), 41);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
+        );
         assert_eq!(app.cursor_addr(), 40);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE),
+        );
         assert_eq!(app.cursor_addr(), 0);
     }
 
@@ -271,9 +313,15 @@ mod tests {
         let mut app = imp_vs_dwarf_app();
         app.set_grid_cols_hint(40);
         // Surface cursor first.
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
+        );
         // Now moving left from addr 0 → wraps to core_size - 1 = 7999.
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
+        );
         assert_eq!(app.cursor_addr(), 7999);
     }
 
@@ -283,10 +331,16 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(500);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE),
+        );
         assert_eq!(app.input_mode(), InputMode::Palette);
         for c in "goto 120".chars() {
-            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            handle_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
         }
         assert_eq!(app.palette_buffer(), "goto 120");
         handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -299,9 +353,15 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         assert_eq!(app.focus_wid(), 0);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE),
+        );
         for c in "focus 1".chars() {
-            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            handle_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
         }
         handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.focus_wid(), 1);
@@ -311,9 +371,15 @@ mod tests {
     fn palette_unknown_command_shows_feedback() {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE),
+        );
         for c in "wat".chars() {
-            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            handle_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
         }
         handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.palette_feedback().unwrap_or("").contains("unknown"));
@@ -324,9 +390,15 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(100);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE),
+        );
         for c in "goto 999".chars() {
-            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            handle_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
         }
         handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.player.current_tick(), 100);
@@ -340,7 +412,12 @@ mod tests {
         // Simulate a render that stamped a grid at (0,0) of 40
         // cols × 20 char-rows (= 800 cells).
         app.set_grid_layout(
-            Rect { x: 0, y: 0, width: 40, height: 20 },
+            Rect {
+                x: 0,
+                y: 0,
+                width: 40,
+                height: 20,
+            },
             40,
         );
         app.click(5, 3);
@@ -355,7 +432,12 @@ mod tests {
         use ratatui::layout::Rect;
         let mut app = imp_vs_dwarf_app();
         // Scrubber row at y=5, x=0..100. Click at col 50 ≈ 50%.
-        app.set_scrubber_rect(Rect { x: 0, y: 5, width: 100, height: 1 });
+        app.set_scrubber_rect(Rect {
+            x: 0,
+            y: 5,
+            width: 100,
+            height: 1,
+        });
         let max = app.player.max_ticks();
         app.click(50, 5);
         // col 50 / (width-1=99) × max_ticks.
@@ -399,9 +481,15 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut app = imp_vs_dwarf_app();
         app.player.step_forward(500);
-        handle_key(&mut app, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        );
         for c in ['1', '0'] {
-            handle_key(&mut app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            handle_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
         }
         handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.input_mode(), crate::tui::input::InputMode::Normal);
@@ -422,9 +510,15 @@ mod tests {
         let scrubber: String = (0..80u16)
             .map(|x| buf[(x, 22)].symbol().to_string())
             .collect();
-        assert!(scrubber.contains('█'), "played region missing: {scrubber:?}");
+        assert!(
+            scrubber.contains('█'),
+            "played region missing: {scrubber:?}"
+        );
         assert!(scrubber.contains('▌'), "cursor missing: {scrubber:?}");
-        assert!(scrubber.contains('░'), "future region missing: {scrubber:?}");
+        assert!(
+            scrubber.contains('░'),
+            "future region missing: {scrubber:?}"
+        );
     }
 
     #[test]
@@ -524,10 +618,7 @@ mod tests {
         // Width = 120 − 48 panel = 72 chars wide.
         let area_h = 37u16;
         let area_w = 72u16;
-        let lay = GridLayout::for_area(
-            ratatui::layout::Rect::new(0, 0, area_w, area_h),
-            core_size,
-        );
+        let lay = GridLayout::for_area(ratatui::layout::Rect::new(0, 0, area_w, area_h), core_size);
         let mut out = String::with_capacity((lay.cols as usize + 1) * lay.char_rows as usize * 2);
         for cy in 0..lay.char_rows {
             for cx in 0..lay.cols {

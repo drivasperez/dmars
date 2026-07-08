@@ -88,8 +88,8 @@ pub fn expand(
 /// Like [`expand`], but pre-seeds the predefined-constant table. Caller
 /// supplies e.g. `Config::predefined()` here so `CORESIZE`, `ROUNDS`, etc.
 /// substitute textually in pass 1 (matching pmars's `addpredefs`).
-pub fn expand_with_predefined<'s>(
-    source: &'s str,
+pub fn expand_with_predefined(
+    source: &str,
     blocks: &[Block],
     tokens: &[PToken],
     lines: &[PLine],
@@ -97,7 +97,9 @@ pub fn expand_with_predefined<'s>(
 ) -> PreprocessorResult<ExpandedProgram> {
     let mut expander = Expander::new(predefined, source);
     expander.process_blocks(source, tokens, lines, blocks)?;
-    Ok(ExpandedProgram { lines: expander.output })
+    Ok(ExpandedProgram {
+        lines: expander.output,
+    })
 }
 
 /// Walk `blocks` and yield every top-level EQU's `(name, body)`. Used as
@@ -108,9 +110,7 @@ fn collect_equ_macros<'a>(
     blocks: &'a [Block],
 ) -> impl Iterator<Item = (String, String)> + 'a {
     blocks.iter().filter_map(move |b| match b {
-        Block::Equ { name, body, .. } => {
-            Some((name.clone(), body.text(source).trim().to_string()))
-        }
+        Block::Equ { name, body, .. } => Some((name.clone(), body.text(source).trim().to_string())),
         _ => None,
     })
 }
@@ -135,7 +135,9 @@ impl PredefinedConstants {
     where
         I: IntoIterator<Item = (&'static str, String)>,
     {
-        Self { entries: entries.into_iter().collect() }
+        Self {
+            entries: entries.into_iter().collect(),
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<&str> {
@@ -193,7 +195,10 @@ impl<'p, 's> Expander<'p, 's> {
     #[inline]
     fn source_line_for(&self, span: Span) -> Option<u32> {
         let outer_start = self.embed_offset.saturating_add(span.start);
-        let outer_span = Span { start: outer_start, length: span.length };
+        let outer_span = Span {
+            start: outer_start,
+            length: span.length,
+        };
         Some(outer_span.beginning(self.outer_source).line())
     }
 
@@ -272,12 +277,7 @@ impl<'p, 's> Expander<'p, 's> {
                             source_line,
                         });
                     }
-                    self.process_for(
-                        source,
-                        counter_name.as_deref(),
-                        count_expr,
-                        *body_span,
-                    )?;
+                    self.process_for(source, counter_name.as_deref(), count_expr, *body_span)?;
                 }
             }
         }
@@ -348,8 +348,8 @@ impl<'p, 's> Expander<'p, 's> {
         // so we add it on top of that origin to recover outer lines.
         let body_in_outer = self.embed_offset.saturating_add(body_span.start);
         for iter in 1..=count {
-            let previous = counter_name
-                .map(|name| (name.to_string(), self.text_macros.remove(name)));
+            let previous =
+                counter_name.map(|name| (name.to_string(), self.text_macros.remove(name)));
             if let Some(name) = counter_name {
                 self.text_macros
                     .insert(name.to_string(), format!("{:02}", iter));
@@ -409,11 +409,7 @@ impl<'p, 's> Expander<'p, 's> {
     /// with an empty symbol table. Forward label references aren't
     /// supported — pMARS doesn't support them either, since `blkfor`
     /// evaluates the expression at definition time.
-    fn evaluate_count(
-        &self,
-        source: &str,
-        count_expr: &[PToken],
-    ) -> PreprocessorResult<i64> {
+    fn evaluate_count(&self, source: &str, count_expr: &[PToken]) -> PreprocessorResult<i64> {
         let substituted = self.render_and_expand_tokens(count_expr, source)?;
         let empty: HashMap<String, i64> = HashMap::new();
         crate::asm::preprocessor::evaluator::evaluate(&substituted, &empty)
@@ -429,8 +425,7 @@ impl<'p, 's> Expander<'p, 's> {
         span: Span,
     ) -> PreprocessorResult<()> {
         let line = &lines[line_idx];
-        let sem_tokens = &tokens
-            [line.range.start..line.range.start + line.sem_end as usize];
+        let sem_tokens = &tokens[line.range.start..line.range.start + line.sem_end as usize];
 
         // Walk leading identifiers. In pmars any identifier that isn't a
         // keyword/opcode/pseudo-op becomes a label; colons are allowed but
@@ -804,9 +799,7 @@ fn is_pseudo_op_name(name: &str) -> bool {
 mod tests {
     use super::*;
     use crate::asm::preprocessor::{
-        block_builder::build_blocks,
-        lexer::Lexer,
-        normalize::NormalizedWarriorFile,
+        block_builder::build_blocks, lexer::Lexer, normalize::NormalizedWarriorFile,
     };
 
     fn expand_source(source: &str) -> PreprocessorResult<ExpandedProgram> {
@@ -988,10 +981,7 @@ mod tests {
         // Outer FOR body has body offset in outer source; nested FOR
         // body offset is relative to that substring. Expander
         // accumulates offsets on entry to each embedded expansion.
-        let program = expand_source(
-            "for 2\nfor 2\nmov 0, 0\nrof\nrof\n",
-        )
-        .unwrap();
+        let program = expand_source("for 2\nfor 2\nmov 0, 0\nrof\nrof\n").unwrap();
         // 2 × 2 = 4 instructions, all from line 3.
         assert_eq!(program.lines.len(), 4);
         for l in &program.lines {

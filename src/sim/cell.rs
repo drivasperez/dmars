@@ -37,11 +37,25 @@ pub enum Op {
 /// (name, variant) pairs are the single source of truth for `parse`
 /// and `name`. Linear scan over 19 entries is fine; neither is hot.
 const OP_TABLE: &[(&str, Op)] = &[
-    ("MOV", Op::Mov), ("ADD", Op::Add), ("SUB", Op::Sub), ("MUL", Op::Mul),
-    ("DIV", Op::Div), ("MOD", Op::Mod), ("JMZ", Op::Jmz), ("JMN", Op::Jmn),
-    ("DJN", Op::Djn), ("CMP", Op::Cmp), ("SLT", Op::Slt), ("SPL", Op::Spl),
-    ("DAT", Op::Dat), ("JMP", Op::Jmp), ("SEQ", Op::Seq), ("SNE", Op::Sne),
-    ("NOP", Op::Nop), ("LDP", Op::Ldp), ("STP", Op::Stp),
+    ("MOV", Op::Mov),
+    ("ADD", Op::Add),
+    ("SUB", Op::Sub),
+    ("MUL", Op::Mul),
+    ("DIV", Op::Div),
+    ("MOD", Op::Mod),
+    ("JMZ", Op::Jmz),
+    ("JMN", Op::Jmn),
+    ("DJN", Op::Djn),
+    ("CMP", Op::Cmp),
+    ("SLT", Op::Slt),
+    ("SPL", Op::Spl),
+    ("DAT", Op::Dat),
+    ("JMP", Op::Jmp),
+    ("SEQ", Op::Seq),
+    ("SNE", Op::Sne),
+    ("NOP", Op::Nop),
+    ("LDP", Op::Ldp),
+    ("STP", Op::Stp),
 ];
 
 impl Op {
@@ -50,7 +64,11 @@ impl Op {
     }
 
     pub fn name(self) -> &'static str {
-        OP_TABLE.iter().find(|(_, op)| *op == self).map(|(n, _)| *n).unwrap()
+        OP_TABLE
+            .iter()
+            .find(|(_, op)| *op == self)
+            .map(|(n, _)| *n)
+            .unwrap()
     }
 }
 
@@ -67,18 +85,29 @@ pub enum Modifier {
 }
 
 const MODIFIER_TABLE: &[(&str, Modifier)] = &[
-    ("A", Modifier::A), ("B", Modifier::B), ("AB", Modifier::AB),
-    ("BA", Modifier::BA), ("F", Modifier::F), ("X", Modifier::X),
+    ("A", Modifier::A),
+    ("B", Modifier::B),
+    ("AB", Modifier::AB),
+    ("BA", Modifier::BA),
+    ("F", Modifier::F),
+    ("X", Modifier::X),
     ("I", Modifier::I),
 ];
 
 impl Modifier {
     pub fn parse(s: &str) -> Option<Self> {
-        MODIFIER_TABLE.iter().find(|(n, _)| *n == s).map(|(_, m)| *m)
+        MODIFIER_TABLE
+            .iter()
+            .find(|(n, _)| *n == s)
+            .map(|(_, m)| *m)
     }
 
     pub fn name(self) -> &'static str {
-        MODIFIER_TABLE.iter().find(|(_, m)| *m == self).map(|(n, _)| *n).unwrap()
+        MODIFIER_TABLE
+            .iter()
+            .find(|(_, m)| *m == self)
+            .map(|(n, _)| *n)
+            .unwrap()
     }
 
     /// For "field-aligned" ops (MOV non-I, ADD/SUB/MUL/DIV/MOD,
@@ -143,14 +172,14 @@ impl Field {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Mode {
-    Immediate = 0,      // #
-    Direct,             // $
-    BIndirect,          // @
-    BPredecrement,      // <
-    BPostincrement,     // >
-    AIndirect,          // *
-    APredecrement,      // {
-    APostincrement,     // }
+    Immediate = 0,  // #
+    Direct,         // $
+    BIndirect,      // @
+    BPredecrement,  // <
+    BPostincrement, // >
+    AIndirect,      // *
+    APredecrement,  // {
+    APostincrement, // }
 }
 
 const MODE_TABLE: &[(char, Mode)] = &[
@@ -170,7 +199,11 @@ impl Mode {
     }
 
     pub fn glyph(self) -> char {
-        MODE_TABLE.iter().find(|(_, m)| *m == self).map(|(g, _)| *g).unwrap()
+        MODE_TABLE
+            .iter()
+            .find(|(_, m)| *m == self)
+            .map(|(g, _)| *g)
+            .unwrap()
     }
 }
 
@@ -189,7 +222,14 @@ pub struct Cell {
 }
 
 impl Cell {
-    pub const fn pack(op: Op, modifier: Modifier, a_mode: Mode, b_mode: Mode, a: u32, b: u32) -> Self {
+    pub const fn pack(
+        op: Op,
+        modifier: Modifier,
+        a_mode: Mode,
+        b_mode: Mode,
+        a: u32,
+        b: u32,
+    ) -> Self {
         Self {
             op: ((op as u8) << 3) | (modifier as u8),
             modes: ((a_mode as u8) << 4) | (b_mode as u8),
@@ -218,11 +258,25 @@ impl Cell {
     #[inline]
     pub fn op(self) -> Op {
         match self.op >> 3 {
-            0 => Op::Mov, 1 => Op::Add, 2 => Op::Sub, 3 => Op::Mul,
-            4 => Op::Div, 5 => Op::Mod, 6 => Op::Jmz, 7 => Op::Jmn,
-            8 => Op::Djn, 9 => Op::Cmp, 10 => Op::Slt, 11 => Op::Spl,
-            12 => Op::Dat, 13 => Op::Jmp, 14 => Op::Seq, 15 => Op::Sne,
-            16 => Op::Nop, 17 => Op::Ldp, 18 => Op::Stp,
+            0 => Op::Mov,
+            1 => Op::Add,
+            2 => Op::Sub,
+            3 => Op::Mul,
+            4 => Op::Div,
+            5 => Op::Mod,
+            6 => Op::Jmz,
+            7 => Op::Jmn,
+            8 => Op::Djn,
+            9 => Op::Cmp,
+            10 => Op::Slt,
+            11 => Op::Spl,
+            12 => Op::Dat,
+            13 => Op::Jmp,
+            14 => Op::Seq,
+            15 => Op::Sne,
+            16 => Op::Nop,
+            17 => Op::Ldp,
+            18 => Op::Stp,
             _ => unreachable!(),
         }
     }
@@ -230,8 +284,12 @@ impl Cell {
     #[inline]
     pub fn modifier(self) -> Modifier {
         match self.op & 0b111 {
-            0 => Modifier::A, 1 => Modifier::B, 2 => Modifier::AB,
-            3 => Modifier::BA, 4 => Modifier::F, 5 => Modifier::X,
+            0 => Modifier::A,
+            1 => Modifier::B,
+            2 => Modifier::AB,
+            3 => Modifier::BA,
+            4 => Modifier::F,
+            5 => Modifier::X,
             6 => Modifier::I,
             _ => unreachable!(),
         }
@@ -258,9 +316,13 @@ impl Cell {
 #[inline]
 fn decode_mode(v: u8) -> Mode {
     match v {
-        0 => Mode::Immediate, 1 => Mode::Direct, 2 => Mode::BIndirect,
-        3 => Mode::BPredecrement, 4 => Mode::BPostincrement,
-        5 => Mode::AIndirect, 6 => Mode::APredecrement,
+        0 => Mode::Immediate,
+        1 => Mode::Direct,
+        2 => Mode::BIndirect,
+        3 => Mode::BPredecrement,
+        4 => Mode::BPostincrement,
+        5 => Mode::AIndirect,
+        6 => Mode::APredecrement,
         7 => Mode::APostincrement,
         _ => unreachable!(),
     }
@@ -271,7 +333,8 @@ fn decode_mode(v: u8) -> Mode {
 /// guarantees `0 <= a, b < core_size` so the simulator's hot loop never
 /// needs to fold them.
 pub fn cell_from_instruction(inst: &Instruction, core_size: i64) -> Result<Cell, CellDecodeError> {
-    let op = Op::parse(&inst.opcode).ok_or_else(|| CellDecodeError::UnknownOpcode(inst.opcode.clone()))?;
+    let op = Op::parse(&inst.opcode)
+        .ok_or_else(|| CellDecodeError::UnknownOpcode(inst.opcode.clone()))?;
     let modifier = Modifier::parse(&inst.modifier)
         .ok_or_else(|| CellDecodeError::UnknownModifier(inst.modifier.clone()))?;
     let a_mode = Mode::parse(inst.a_mode).ok_or(CellDecodeError::UnknownMode(inst.a_mode))?;

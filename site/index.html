@@ -3,138 +3,348 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>dmars · Core War in the browser</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <title>dmars — a Redcode assembler and Core War simulator</title>
+    <meta
+      name="description"
+      content="dmars is a Rust reimplementation of the pMARS Redcode assembler and Core War simulator. Byte-compatible ICWS'94 load files, a fast simulator, and a browser playground."
+    />
+    <style>
+      @font-face {
+        font-family: "Berkeley Mono";
+        src: url("fonts/BerkeleyMonoVariable-Regular.woff2") format("woff2-variations");
+        font-style: normal;
+        font-weight: 100 700;
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: "Berkeley Mono";
+        src: url("fonts/BerkeleyMonoVariable-Italic.woff2") format("woff2-variations");
+        font-style: italic;
+        font-weight: 100 700;
+        font-display: swap;
+      }
+
+      :root {
+        --fg: hsl(0, 0%, 10%);
+        --bg: hsl(60, 100%, 99%);
+        --dim: hsl(0, 0%, 33%);
+        --accent: hsl(0, 0%, 10%);
+        --code-bg: hsl(50, 20%, 93%);
+        --border: hsl(0, 0%, 80%);
+        --core-empty: hsl(50, 20%, 93%);
+        --core-w0: hsl(24, 87%, 40%);
+        --core-w1: hsl(199, 96%, 32%);
+        --core-exec: hsl(0, 0%, 7%);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --fg: hsl(0, 0%, 83%);
+          --bg: hsl(0, 0%, 10%);
+          --dim: hsl(0, 0%, 60%);
+          --accent: hsl(0, 0%, 83%);
+          --code-bg: hsl(0, 0%, 16%);
+          --border: hsl(0, 0%, 27%);
+          --core-empty: hsl(0, 0%, 14%);
+          --core-w0: hsl(24, 100%, 62%);
+          --core-w1: hsl(189, 74%, 56%);
+          --core-exec: hsl(0, 0%, 100%);
+        }
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: "Berkeley Mono", "SF Mono", "Menlo", "Consolas", monospace;
+        font-size: 13px;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        line-height: 1.5;
+        color: var(--fg);
+        background: var(--bg);
+        max-width: 72ch;
+        padding: 2rem 1.5rem;
+        font-weight: 100;
+      }
+
+      h1 {
+        font-size: 14px;
+        font-weight: bold;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-bottom: 1.5rem;
+      }
+
+      h2 {
+        font-size: 14px;
+        font-weight: bold;
+        margin-top: 2rem;
+        margin-bottom: 0.75rem;
+      }
+
+      p {
+        margin-bottom: 0.75rem;
+      }
+
+      a {
+        color: var(--fg);
+      }
+
+      code {
+        background: var(--code-bg);
+        padding: 0.1em 0.3em;
+        font-family: inherit;
+        font-size: inherit;
+      }
+
+      .pre-wrap {
+        display: grid;
+        margin-bottom: 0.75rem;
+      }
+
+      .pre-wrap pre,
+      .pre-wrap .copy-overlay {
+        grid-area: 1 / 1;
+      }
+
+      .pre-wrap pre {
+        margin-bottom: 0;
+      }
+
+      pre {
+        background: var(--code-bg);
+        padding: 0.75rem 1rem;
+        overflow-x: auto;
+        border: 1px solid var(--border);
+      }
+
+      .copy-overlay {
+        position: relative;
+        pointer-events: none;
+      }
+
+      .copy-btn {
+        position: absolute;
+        top: 0.35rem;
+        right: 0.35rem;
+        pointer-events: auto;
+        display: flex;
+        align-items: center;
+        gap: 0.3em;
+        padding: 0.2em 0.5em;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--dim);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 400;
+        cursor: pointer;
+        opacity: 0;
+        transition:
+          opacity 0.15s,
+          color 0.15s,
+          border-color 0.15s;
+        user-select: none;
+      }
+
+      .pre-wrap:hover .copy-btn,
+      .copy-btn:focus {
+        opacity: 1;
+      }
+
+      .copy-btn:hover {
+        color: var(--fg);
+        border-color: var(--dim);
+      }
+
+      .copy-btn.copied {
+        color: var(--fg);
+        opacity: 1;
+      }
+
+      pre code {
+        background: none;
+        padding: 0;
+      }
+
+      .dim {
+        color: var(--dim);
+      }
+
+      .section {
+        margin-bottom: 1.5rem;
+      }
+
+      dl {
+        margin-bottom: 0.75rem;
+      }
+
+      dt {
+        font-weight: bold;
+      }
+
+      dd {
+        margin-left: 2ch;
+        margin-bottom: 0.5rem;
+      }
+
+      hr {
+        border: none;
+        border-top: 1px solid var(--border);
+        margin: 2rem 0;
+      }
+
+      #demo-core {
+        display: block;
+        width: 100%;
+        border: 1px solid var(--border);
+        background: var(--core-empty);
+      }
+
+      #demo-status {
+        margin-top: 0.35rem;
+        margin-bottom: 0.75rem;
+        color: var(--dim);
+        font-size: 12px;
+        min-height: 1.5em;
+      }
+    </style>
   </head>
+
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark">◆</span>
-        <strong>dmars</strong>
-        <span class="brand-sub">Core War in your browser</span>
-      </div>
-      <nav class="topbar-actions">
-        <label class="preset-label">
-          preset
-          <select id="preset">
-            <option value="imp-vs-dwarf" selected>Imp vs Dwarf</option>
-            <option value="imp-vs-imp">Imp vs Imp</option>
-            <option value="dwarf-vs-stone">Dwarf vs Stone</option>
-            <option value="single-imp">Solo Imp</option>
-          </select>
-        </label>
-        <a
-          class="ghost-btn"
-          href="https://corewar.co.uk/standards/icws94.txt"
-          target="_blank"
-          rel="noopener"
-          >ICWS'94 spec ↗</a
-        >
-      </nav>
-    </header>
+    <h1>dmars(6) <span class="dim">— dan's memory array redcode simulator</span></h1>
 
-    <main class="layout">
-      <section class="editors">
-        <div class="panel editor" data-warrior-idx="0">
-          <header>
-            <span class="warrior-dot" style="--warrior-color: var(--w0)"></span>
-            <h2>Warrior A</h2>
-            <span class="editor-meta" id="meta-0">—</span>
-          </header>
-          <textarea id="src-0" spellcheck="false"></textarea>
-          <footer id="diag-0" class="diag"></footer>
-        </div>
-        <div class="panel editor" data-warrior-idx="1">
-          <header>
-            <span class="warrior-dot" style="--warrior-color: var(--w1)"></span>
-            <h2>Warrior B</h2>
-            <span class="editor-meta" id="meta-1">—</span>
-          </header>
-          <textarea id="src-1" spellcheck="false"></textarea>
-          <footer id="diag-1" class="diag"></footer>
-        </div>
-      </section>
+    <div class="section">
+      <h2>NAME</h2>
+      <p>dmars — a Redcode assembler and Core War simulator</p>
+    </div>
 
-      <section class="controls panel">
-        <div class="control-row">
-          <button id="btn-reset" class="btn">Reset ↻</button>
-          <button id="btn-step" class="btn">Step ›</button>
-          <button id="btn-play" class="btn btn-primary">Play ▶</button>
-          <label class="speed">
-            speed
-            <input
-              id="speed"
-              type="range"
-              min="1"
-              max="5000"
-              value="400"
-              step="25"
-            />
-            <output id="speed-out">400</output>
-            <span class="muted">steps/frame</span>
-          </label>
-        </div>
-        <div class="control-row">
-          <label class="num">
-            core
-            <input id="core-size" type="number" value="8000" min="100" step="100" />
-          </label>
-          <label class="num">
-            max cycles
-            <input id="max-cycles" type="number" value="80000" min="100" step="1000" />
-          </label>
-          <label class="num">
-            max processes
-            <input id="max-processes" type="number" value="8000" min="1" />
-          </label>
-          <label class="num">
-            min distance
-            <input id="min-distance" type="number" value="100" min="1" />
-          </label>
-          <label class="checkbox">
-            <input id="random-positions" type="checkbox" checked />
-            random positions
-          </label>
-        </div>
-        <div class="status-row">
-          <span class="status-chip" id="status-outcome">idle</span>
-          <span class="status-chip" id="status-cycle">cycle 0 / 80000</span>
-          <span class="status-chip" id="status-alive">alive 0</span>
-        </div>
-      </section>
+    <div class="section">
+      <h2>DESCRIPTION</h2>
+      <p>
+        <a href="https://en.wikipedia.org/wiki/Core_War">Core War</a> is the 1984 programming game
+        in which warriors written in Redcode assembly battle for control of a circular memory array
+        called the core. The last warrior with a running process wins.
+      </p>
+      <p>
+        dmars is a Rust reimplementation of
+        <a href="https://corewar.co.uk/pmars.htm">pMARS</a>, the canonical Core War toolchain. Its
+        assembler handles the full <a href="https://corewar.co.uk/standards/icws94.txt">ICWS'94</a>
+        preprocessor — <code>EQU</code> macros, <code>FOR</code>/<code>ROF</code> loop unrolling,
+        predefined constants, <code>ASSERT</code> — and produces load-file output byte-compatible
+        with <code>pmars -A</code>. Its simulator runs battles between assembled warriors, with
+        ICWS'88 restrictions available behind a flag.
+      </p>
+      <p>
+        The same core compiles to WebAssembly, which is what's running the battle below — and the
+        full <a href="playground.html">browser playground</a>, where you can write and fight your
+        own warriors.
+      </p>
+    </div>
 
-      <section class="core-view panel">
-        <header>
-          <h2>Core memory</h2>
-          <span class="legend">
-            <span class="legend-dot" style="--c: var(--w0)"></span>A
-            <span class="legend-dot" style="--c: var(--w1)"></span>B
-            <span class="legend-dot" style="--c: var(--exec)"></span>exec
-            <span class="legend-dot" style="--c: var(--dead)"></span>dead
-          </span>
-        </header>
-        <canvas id="core-canvas"></canvas>
-        <footer class="hoverline" id="hoverline">hover a cell…</footer>
-      </section>
+    <div class="section">
+      <h2>CORE</h2>
+      <canvas id="demo-core" aria-label="Live Core War battle: Imp vs Dwarf"></canvas>
+      <p id="demo-status">loading wasm…</p>
+      <p class="dim">
+        Imp vs Dwarf, A. K. Dewdney's originals — 8000-cell core, live in your browser.
+        <a href="playground.html">Open the playground</a> to edit the warriors.
+      </p>
+    </div>
 
-      <section class="warriors-panel panel">
-        <h2>Processes</h2>
-        <div id="warrior-list"></div>
-      </section>
+    <div class="section">
+      <h2>INSTALL</h2>
 
-      <aside class="legend-panel panel">
-        <details open>
-          <summary>Tips</summary>
-          <ul>
-            <li>Compile errors show inline in each editor.</li>
-            <li>Every cell is coloured by who last wrote it; brightness decays with age.</li>
-            <li>Click a cell to pin its disassembly at the bottom of the core view.</li>
-            <li>The preset dropdown is a convenient starting point — edit either textarea freely.</li>
-          </ul>
-        </details>
-      </aside>
-    </main>
+      <p>Shell installer (macOS and Linux):</p>
+      <pre data-copyable="true"><code>curl --proto '=https' --tlsv1.2 -LsSf
+    https://github.com/drivasperez/dmars/releases/download/v{{VERSION}}/dmars-installer.sh | sh</code></pre>
 
-    <script type="module" src="./main.js"></script>
+      <p>Cargo:</p>
+      <pre data-copyable="true"><code>cargo install --locked --git https://github.com/drivasperez/dmars</code></pre>
+
+      <p>
+        Pre-built binaries are available on the
+        <a href="https://github.com/drivasperez/dmars/releases/latest">latest GitHub release</a>.
+      </p>
+    </div>
+
+    <div class="section">
+      <h2>USAGE</h2>
+      <dl>
+        <dt>dmars assemble warrior.red</dt>
+        <dd>Assemble Redcode into an ICWS'94 load file on stdout</dd>
+
+        <dt>dmars assemble -o warrior.rc warrior.red</dt>
+        <dd>Write the load file to a path instead</dd>
+
+        <dt>dmars assemble -8 warrior.red</dt>
+        <dd>Enforce ICWS'88 restrictions (pMARS <code>-8</code>)</dd>
+
+        <dt>dmars run a.red b.red</dt>
+        <dd>Run warriors against each other in the simulator</dd>
+
+        <dt>dmars run -r 100 a.red b.red</dt>
+        <dd>Fight 100 rounds and report the score</dd>
+
+        <dt>dmars --help</dt>
+        <dd>
+          Full options — core size, cycle/process limits, read/write windows, fixed or seeded
+          positioning — all following pMARS conventions
+        </dd>
+      </dl>
+    </div>
+
+    <hr />
+
+    <p class="dim">
+      dmars {{VERSION}} —
+      <a href="https://github.com/drivasperez/dmars">source</a> —
+      <a href="https://github.com/drivasperez/dmars/releases/latest">releases</a> —
+      <a href="playground.html">playground</a>
+    </p>
+
+    <script type="module" src="demo.js"></script>
+    <script>
+      var COPY_ICON =
+        '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="9" height="10" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h2" stroke="currentColor" stroke-width="1.5"/></svg>copy';
+      var CHECK_ICON =
+        '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8.5l4 4 7-8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>copied';
+
+      document.querySelectorAll("pre").forEach(function (pre) {
+        if (!pre.dataset.copyable) return;
+        var wrap = document.createElement("div");
+        wrap.className = "pre-wrap";
+        pre.parentNode.insertBefore(wrap, pre);
+        wrap.appendChild(pre);
+
+        var overlay = document.createElement("div");
+        overlay.className = "copy-overlay";
+
+        var btn = document.createElement("button");
+        btn.className = "copy-btn";
+        btn.setAttribute("aria-label", "Copy to clipboard");
+        btn.innerHTML = COPY_ICON;
+        btn.addEventListener("click", function () {
+          var code = pre.querySelector("code") || pre;
+          var text = code.textContent.replace(/\s*\n\s*/g, " ").trim();
+          navigator.clipboard.writeText(text).then(function () {
+            btn.classList.add("copied");
+            btn.innerHTML = CHECK_ICON;
+            setTimeout(function () {
+              btn.classList.remove("copied");
+              btn.innerHTML = COPY_ICON;
+            }, 2000);
+          });
+        });
+
+        overlay.appendChild(btn);
+        wrap.appendChild(overlay);
+      });
+    </script>
   </body>
 </html>

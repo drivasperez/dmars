@@ -130,12 +130,8 @@ fn many_battles(c: &mut Criterion) {
                     // Independent battles per (pair, pos) cell — each
                     // gets a fresh P-space store (no cross-battle
                     // threading intended here).
-                    let mut battle = Battle::with_pspaces(
-                        8000,
-                        80000,
-                        8000,
-                        PSpaceStore::new(500, 8000),
-                    );
+                    let mut battle =
+                        Battle::with_pspaces(8000, 80000, 8000, PSpaceStore::new(500, 8000));
                     battle.load(None, l1, 0, 100).expect("load");
                     battle.load(None, l2, pos, 100).expect("load");
                     let _ = black_box(battle.run());

@@ -131,8 +131,7 @@ pub fn run_dmars_battle_checksum_seed(rounds: u32, warriors: &[&Path]) -> Tally 
         .collect();
 
     let refs: Vec<&dmars::asm::listing::ListingOutput> = listings.iter().collect();
-    let checksum =
-        seed_mod::checksum_warriors(&refs, core_size).expect("checksum warriors");
+    let checksum = seed_mod::checksum_warriors(&refs, core_size).expect("checksum warriors");
     let initial_seed = seed_mod::seed_from_checksum(checksum);
 
     let per_round_positions: Vec<Vec<u32>> = if warriors.len() == 2 {
@@ -144,12 +143,8 @@ pub fn run_dmars_battle_checksum_seed(rounds: u32, warriors: &[&Path]) -> Tally 
         let mut seed = initial_seed;
         let mut v = Vec::with_capacity(rounds as usize);
         for _ in 0..rounds {
-            let (pos, new_seed) = rng::positions_for_nwarrior_battle(
-                seed,
-                warriors.len(),
-                core_size,
-                separation,
-            );
+            let (pos, new_seed) =
+                rng::positions_for_nwarrior_battle(seed, warriors.len(), core_size, separation);
             v.push(pos);
             seed = new_seed;
         }
@@ -167,7 +162,9 @@ pub fn run_dmars_battle_checksum_seed(rounds: u32, warriors: &[&Path]) -> Tally 
             std::mem::take(&mut pspaces),
         );
         for (listing, pos) in listings.iter().zip(round_positions.iter()) {
-            battle.load(None, listing, *pos, max_length).expect("load warrior");
+            battle
+                .load(None, listing, *pos, max_length)
+                .expect("load warrior");
         }
         let starter = round_idx % warriors.len();
         match battle.run_from(starter).outcome {
@@ -284,12 +281,8 @@ pub fn run_dmars_battle_with(
         let mut seed = (position as i32).wrapping_sub(separation as i32);
         let mut v = Vec::with_capacity(rounds as usize);
         for _ in 0..rounds {
-            let (pos, new_seed) = rng::positions_for_nwarrior_battle(
-                seed,
-                warriors.len(),
-                core_size,
-                separation,
-            );
+            let (pos, new_seed) =
+                rng::positions_for_nwarrior_battle(seed, warriors.len(), core_size, separation);
             v.push(pos);
             seed = new_seed;
         }
@@ -310,7 +303,9 @@ pub fn run_dmars_battle_with(
             battle.set_limit(l);
         }
         for (listing, pos) in listings.iter().zip(round_positions.iter()) {
-            battle.load(None, listing, *pos, max_length).expect("load warrior");
+            battle
+                .load(None, listing, *pos, max_length)
+                .expect("load warrior");
         }
         // pmars rotates the starting warrior each round.
         let starter = round_idx % warriors.len();
@@ -521,7 +516,10 @@ fn parse_instruction_line(line: &str) -> Option<Instruction> {
         if mod_end == 0 {
             return None;
         }
-        (after_opcode[..mod_end].to_string(), after_opcode[mod_end..].trim_start())
+        (
+            after_opcode[..mod_end].to_string(),
+            after_opcode[mod_end..].trim_start(),
+        )
     } else {
         // '88 format: no modifier section.
         (String::new(), after_opcode.trim_start())

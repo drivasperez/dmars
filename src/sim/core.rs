@@ -175,7 +175,10 @@ mod tests {
     fn too_long_errors() {
         let listing = assemble("MOV.I $0, $1\nMOV.I $0, $1\nMOV.I $0, $1\nEND\n").unwrap();
         let mut core = Core::new(8000);
-        assert!(matches!(core.load(&listing, 0, 2), Err(LoadError::TooLong { .. })));
+        assert!(matches!(
+            core.load(&listing, 0, 2),
+            Err(LoadError::TooLong { .. })
+        ));
     }
 
     /// Regression: the TUI uses `write_log` to attribute cell

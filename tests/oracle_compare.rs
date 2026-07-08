@@ -44,7 +44,12 @@ fn compare_for(warrior: &str) {
         dmars.instructions.len(),
         pmars.instructions.len()
     );
-    for (i, (d, p)) in dmars.instructions.iter().zip(&pmars.instructions).enumerate() {
+    for (i, (d, p)) in dmars
+        .instructions
+        .iter()
+        .zip(&pmars.instructions)
+        .enumerate()
+    {
         assert_eq!(d.opcode, p.opcode, "{warrior}[{i}]: opcode");
         assert_eq!(d.modifier, p.modifier, "{warrior}[{i}]: modifier");
         assert_eq!(d.a_mode, p.a_mode, "{warrior}[{i}]: a_mode");

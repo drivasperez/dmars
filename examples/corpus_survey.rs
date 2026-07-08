@@ -57,10 +57,7 @@ fn main() {
                 // DMARS accepts a warrior pmars rejects. That's a compatibility
                 // bug — we should probably reject too.
                 assembles += 1;
-                failures.push((
-                    path.clone(),
-                    "DMARS accepted; pmars rejected".to_string(),
-                ));
+                failures.push((path.clone(), "DMARS accepted; pmars rejected".to_string()));
             }
             (Err(_), true) => {
                 // Both reject. Pmars-compatible rejection. Count as a match.
@@ -76,7 +73,9 @@ fn main() {
     let total = warriors.len();
     println!("Corpus: {total} warriors under {}", root.display());
     println!("  DMARS assembles            : {assembles}/{total}");
-    println!("  Agrees with pmars          : {matches_pmars}/{total}   (successful match or both-reject)");
+    println!(
+        "  Agrees with pmars          : {matches_pmars}/{total}   (successful match or both-reject)"
+    );
     // Surface every asymmetry, broken into the three buckets that
     // matter (same-output disagreements, dmars-only-accepts,
     // dmars-only-rejects). Anything not listed is a clean match.

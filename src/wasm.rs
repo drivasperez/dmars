@@ -98,7 +98,11 @@ impl AssembledWarrior {
 /// address reduction and the `MAXLENGTH` predefined constant; pass 0
 /// to use the defaults (8000 / 100).
 #[wasm_bindgen(js_name = assembleWarrior)]
-pub fn assemble(source: &str, core_size: u32, max_length: u32) -> Result<AssembledWarrior, JsError> {
+pub fn assemble(
+    source: &str,
+    core_size: u32,
+    max_length: u32,
+) -> Result<AssembledWarrior, JsError> {
     let mut cfg = AsmConfig::default();
     if core_size > 0 {
         cfg.core_size = core_size as i64;
@@ -227,8 +231,16 @@ impl Battle {
     #[wasm_bindgen(constructor)]
     pub fn new(core_size: u32, max_cycles: u32, max_processes: u32) -> Battle {
         let cs = if core_size == 0 { 8000 } else { core_size };
-        let mc = if max_cycles == 0 { 80000 } else { max_cycles as u64 };
-        let mp = if max_processes == 0 { 8000 } else { max_processes };
+        let mc = if max_cycles == 0 {
+            80000
+        } else {
+            max_cycles as u64
+        };
+        let mp = if max_processes == 0 {
+            8000
+        } else {
+            max_processes
+        };
         Battle {
             sim: SimBattle::new(cs as usize, mc, mp),
             core_size: cs,
@@ -554,6 +566,9 @@ mod tests {
         assert_eq!(header & 0xff, crate::sim::cell::Op::Mov as u32);
         assert_eq!((header >> 8) & 0xf, crate::sim::cell::Modifier::I as u32);
         assert_eq!((header >> 12) & 0xf, crate::sim::cell::Mode::Direct as u32);
-        assert_eq!((header >> 16) & 0xf, crate::sim::cell::Mode::Immediate as u32);
+        assert_eq!(
+            (header >> 16) & 0xf,
+            crate::sim::cell::Mode::Immediate as u32
+        );
     }
 }

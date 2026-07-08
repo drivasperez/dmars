@@ -157,15 +157,26 @@ fn render_load_file(listing: &ListingOutput) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     match &listing.org {
-        Some(OrgTarget::Numeric(n)) => writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", n).unwrap(),
-        Some(OrgTarget::Symbolic(s)) => writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", s).unwrap(),
+        Some(OrgTarget::Numeric(n)) => {
+            writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", n).unwrap()
+        }
+        Some(OrgTarget::Symbolic(s)) => {
+            writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", s).unwrap()
+        }
         None => {}
     }
     for inst in &listing.instructions {
         writeln!(
             out,
             "{:6} {:>3}.{:<2} {}{:6}, {}{:6} {:<4}",
-            "", inst.opcode, inst.modifier, inst.a_mode, inst.a_value, inst.b_mode, inst.b_value, "",
+            "",
+            inst.opcode,
+            inst.modifier,
+            inst.a_mode,
+            inst.a_value,
+            inst.b_mode,
+            inst.b_value,
+            "",
         )
         .unwrap();
     }
@@ -478,12 +489,8 @@ fn resolve_positions(
     };
 
     if n == 2 {
-        let positions = rng::positions_for_2warrior_from_seed(
-            initial_seed,
-            rounds,
-            core_size,
-            separation,
-        );
+        let positions =
+            rng::positions_for_2warrior_from_seed(initial_seed, rounds, core_size, separation);
         return Ok(positions.into_iter().map(|p| vec![0, p]).collect());
     }
 
@@ -559,9 +566,13 @@ fn parse_pc_breakpoint(
     let err = |msg: String| RunError::Config(format!("--break-on-pc {spec:?}: {msg}"));
     let (addr_str, warrior) = match spec.split_once(':') {
         Some((addr, w)) => {
-            let wid: usize = w.parse().map_err(|_| err(format!("warrior id {w:?} is not a number")))?;
+            let wid: usize = w
+                .parse()
+                .map_err(|_| err(format!("warrior id {w:?} is not a number")))?;
             if wid >= n_warriors {
-                return Err(err(format!("warrior {wid} out of range (loaded {n_warriors})")));
+                return Err(err(format!(
+                    "warrior {wid} out of range (loaded {n_warriors})"
+                )));
             }
             (addr, Some(wid))
         }
@@ -579,7 +590,15 @@ fn print_tally(wins: &[u32], ties: u32) {
 }
 
 fn print_json(wins: &[u32], ties: u32, rounds: i64, last_cycles: u64) {
-    println!("{}", JsonReport { wins, ties, rounds, last_cycles });
+    println!(
+        "{}",
+        JsonReport {
+            wins,
+            ties,
+            rounds,
+            last_cycles
+        }
+    );
 }
 
 struct JsonReport<'a> {
@@ -719,25 +738,15 @@ fn run_watch(args: &RunArgs) -> Result<(), RunError> {
 #[derive(Debug, thiserror::Error)]
 enum RunError {
     #[error("reading {path}: {source}", path = path.display())]
-    Read {
-        path: PathBuf,
-        source: io::Error,
-    },
+    Read { path: PathBuf, source: io::Error },
     #[error("writing {path}: {source}", path = path.display())]
-    WriteFile {
-        path: PathBuf,
-        source: io::Error,
-    },
+    WriteFile { path: PathBuf, source: io::Error },
     #[error("writing to stdout: {0}")]
     Write(io::Error),
     #[error(transparent)]
     Assemble(#[from] AssembleError),
     #[error("loading {path}: {source}", path = path.display())]
-    Load {
-        path: PathBuf,
-        source: LoadError,
-    },
+    Load { path: PathBuf, source: LoadError },
     #[error("config: {0}")]
     Config(String),
 }
-

@@ -33,14 +33,26 @@ fn compare(w1: &str, w2: &str, rounds: u32) {
 }
 
 #[test]
-fn aeka_vs_rave_f_r10() { compare("aeka", "rave", 10); }
+fn aeka_vs_rave_f_r10() {
+    compare("aeka", "rave", 10);
+}
 #[test]
-fn rave_vs_flashpaper_f_r10() { compare("rave", "flashpaper", 10); }
+fn rave_vs_flashpaper_f_r10() {
+    compare("rave", "flashpaper", 10);
+}
 #[test]
-fn flashpaper_vs_aeka_f_r10() { compare("flashpaper", "aeka", 10); }
+fn flashpaper_vs_aeka_f_r10() {
+    compare("flashpaper", "aeka", 10);
+}
 #[test]
-fn validate_vs_aeka_f_r20() { compare("validate", "aeka", 20); }
+fn validate_vs_aeka_f_r20() {
+    compare("validate", "aeka", 20);
+}
 #[test]
-fn aeka_vs_flashpaper_f_r1() { compare("aeka", "flashpaper", 1); }
+fn aeka_vs_flashpaper_f_r1() {
+    compare("aeka", "flashpaper", 1);
+}
 #[test]
-fn rave_vs_aeka_f_r5() { compare("rave", "aeka", 5); }
+fn rave_vs_aeka_f_r5() {
+    compare("rave", "aeka", 5);
+}

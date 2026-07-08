@@ -132,7 +132,11 @@ fn eval_operand(
                 core.set(base_addr, base);
             }
 
-            Operand { addr, a_field, b_field }
+            Operand {
+                addr,
+                a_field,
+                b_field,
+            }
         }
     }
 }
@@ -285,12 +289,20 @@ pub fn step(
 
         Op::Cmp | Op::Seq => {
             let equal = compare_eq(core, modifier, &a_op, &b_op);
-            warrior.push(if equal { add_mod(next_pc, 1, cs) } else { next_pc });
+            warrior.push(if equal {
+                add_mod(next_pc, 1, cs)
+            } else {
+                next_pc
+            });
             StepOutcome::Continue
         }
         Op::Sne => {
             let equal = compare_eq(core, modifier, &a_op, &b_op);
-            warrior.push(if !equal { add_mod(next_pc, 1, cs) } else { next_pc });
+            warrior.push(if !equal {
+                add_mod(next_pc, 1, cs)
+            } else {
+                next_pc
+            });
             StepOutcome::Continue
         }
         Op::Slt => {
@@ -364,13 +376,7 @@ fn exec_ldp(
 /// with LDP, modifiers with source B use the raw IR values for both
 /// the pspace index and the stored value; modifier .A and .AB source
 /// from resolved A-operand / B-operand A-fields.
-fn exec_stp(
-    pspace: &mut PSpaceView<'_>,
-    modifier: Modifier,
-    ir: Cell,
-    a: &Operand,
-    b: &Operand,
-) {
+fn exec_stp(pspace: &mut PSpaceView<'_>, modifier: Modifier, ir: Cell, a: &Operand, b: &Operand) {
     let (index, value) = match modifier {
         Modifier::A => (b.a_field, a.a_field),
         Modifier::B | Modifier::F | Modifier::X | Modifier::I => (ir.b, ir.a),
@@ -418,13 +424,7 @@ where
 /// (and mark warrior as not surviving) when the divisor is zero. Per
 /// pmars: surviving fields are still written even when the other side
 /// divides by zero.
-fn apply_div_or_mod<F>(
-    core: &mut Core,
-    modifier: Modifier,
-    a: &Operand,
-    b: &Operand,
-    f: F,
-) -> bool
+fn apply_div_or_mod<F>(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand, f: F) -> bool
 where
     F: Fn(u32, u32) -> u32,
 {
@@ -514,11 +514,14 @@ mod tests {
     fn dat_dies_immediately() {
         let (mut core, mut warrior, mut pspace) = one_warrior("DAT.F #0, #0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        assert_eq!({
-            let cs = core.size() as u32;
-            let cells = pspace.cells_mut(warrior.pspace_slot);
-            step(&mut core, &mut warrior, cells, pc, cs)
-        }, StepOutcome::Died);
+        assert_eq!(
+            {
+                let cs = core.size() as u32;
+                let cells = pspace.cells_mut(warrior.pspace_slot);
+                step(&mut core, &mut warrior, cells, pc, cs)
+            },
+            StepOutcome::Died
+        );
         assert!(!warrior.is_alive());
     }
 
@@ -528,10 +531,10 @@ mod tests {
         for cycle in 0..16 {
             let pc = warrior.pop().unwrap();
             let outcome = {
-            let cs = core.size() as u32;
-            let cells = pspace.cells_mut(warrior.pspace_slot);
-            step(&mut core, &mut warrior, cells, pc, cs)
-        };
+                let cs = core.size() as u32;
+                let cells = pspace.cells_mut(warrior.pspace_slot);
+                step(&mut core, &mut warrior, cells, pc, cs)
+            };
             assert_eq!(outcome, StepOutcome::Continue, "cycle {cycle}");
             // After the move, the next cell should also be a MOV.
             let next_pc = (pc + 1) % 8;
@@ -546,11 +549,14 @@ mod tests {
         for _ in 0..5 {
             let pc = warrior.pop().unwrap();
             assert_eq!(pc, 0);
-            assert_eq!({
-            let cs = core.size() as u32;
-            let cells = pspace.cells_mut(warrior.pspace_slot);
-            step(&mut core, &mut warrior, cells, pc, cs)
-        }, StepOutcome::Continue);
+            assert_eq!(
+                {
+                    let cs = core.size() as u32;
+                    let cells = pspace.cells_mut(warrior.pspace_slot);
+                    step(&mut core, &mut warrior, cells, pc, cs)
+                },
+                StepOutcome::Continue
+            );
         }
     }
 
