@@ -138,6 +138,19 @@ try {
     throw new Error(`play only ran ${cycles} cycles in 0.8s — too slow`);
   }
 
+  // Corpus presets: the index populated both pickers, and choosing a
+  // warrior fetches its source into the editor and rebuilds.
+  await page.waitForFunction(
+    () => document.querySelectorAll('#corpus-0 option').length > 400,
+    { timeout: 5000 },
+  );
+  await page.selectOption('#corpus-0', 'mice.red');
+  await page.waitForFunction(
+    () => document.getElementById('src-0').value.includes(';name mice'),
+    { timeout: 5000 },
+  );
+  console.log('  corpus preset: mice.red loaded into editor A');
+
   const playgroundShot = path.join(SITE_DIR, '..', 'docs', 'playground-screenshot.png');
   await page.screenshot({ path: playgroundShot, fullPage: true });
   console.log('  screenshot →', playgroundShot);

@@ -29,11 +29,20 @@ cp "$REPO_ROOT/site/playground.html" \
     "$REPO_ROOT/site/styles.css" \
     "$REPO_ROOT/site/main.js" \
     "$REPO_ROOT/site/demo.js" \
+    "$REPO_ROOT/site/demo-warriors.js" \
     "$REPO_ROOT/site/warriors.js" \
     "$OUTPUT_DIR/"
 cp "$REPO_ROOT/site/pkg/dmars.js" \
     "$REPO_ROOT/site/pkg/dmars_bg.wasm" \
     "$OUTPUT_DIR/pkg/"
 cp -r "$REPO_ROOT/site/public/"* "$OUTPUT_DIR/"
+
+# The playground offers the full hill corpus as per-editor presets:
+# individual .red files fetched on demand, plus a generated name/author
+# index. Node is a safe dependency — the deploy already runs wrangler.
+mkdir -p "$OUTPUT_DIR/corpus"
+cp "$REPO_ROOT/warriors/corpus/n1LS/"*.red "$OUTPUT_DIR/corpus/"
+node "$REPO_ROOT/site/gen-corpus-index.mjs" \
+    "$REPO_ROOT/warriors/corpus/n1LS" "$OUTPUT_DIR/corpus/index.json"
 
 echo "Built site v$VERSION -> $OUTPUT_DIR"

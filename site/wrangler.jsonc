@@ -1,6 +1,11 @@
 {
   "name": "dmars",
   "compatibility_date": "2026-07-08",
+  // Give `wrangler versions upload` runs (the non-production-branch
+  // deploy command in Workers Builds) a shareable preview URL per
+  // version, so PR branches can be eyeballed without touching the
+  // production route.
+  "preview_urls": true,
   "assets": {
     "directory": "./dist",
   },
