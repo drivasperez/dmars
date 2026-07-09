@@ -78,7 +78,12 @@ fn render_source(
     current_line: Option<u32>,
     stuck: bool,
 ) {
-    let header_rect = Rect { x: area.x, y: area.y, width: area.width, height: 1 };
+    let header_rect = Rect {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: 1,
+    };
     let body_rect = Rect {
         x: area.x,
         y: area.y + 1,
@@ -118,7 +123,8 @@ fn render_source(
     let top = match current_line {
         Some(n) => {
             let center = body_h / 2;
-            n.saturating_sub(center).min(total.saturating_sub(body_h).max(0))
+            n.saturating_sub(center)
+                .min(total.saturating_sub(body_h).max(0))
         }
         None => 0,
     };
@@ -153,7 +159,10 @@ fn render_source(
         };
 
         rendered.push(Line::from(vec![
-            Span::styled(format!("{line_no:>width$} ", width = gutter_w), gutter_style),
+            Span::styled(
+                format!("{line_no:>width$} ", width = gutter_w),
+                gutter_style,
+            ),
             Span::styled(truncated, content_style),
         ]));
     }

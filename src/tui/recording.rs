@@ -116,10 +116,7 @@ impl Recording {
     /// call site (seek) runs at human rates, so the simplicity wins
     /// over a binary-search-in-VecDeque dance.
     pub fn nearest_at_or_before(&self, target: u64) -> Option<&Snapshot> {
-        self.snapshots
-            .iter()
-            .rev()
-            .find(|s| s.tick <= target)
+        self.snapshots.iter().rev().find(|s| s.tick <= target)
     }
 
     /// Drop every snapshot with `tick > keep`. Used when the user

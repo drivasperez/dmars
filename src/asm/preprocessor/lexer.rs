@@ -1245,7 +1245,7 @@ mod test {
 
     #[test]
     fn test_whitespace_only_line_should_produce_newline() {
-        // This test should FAIL - it demonstrates the bug where whitespace-only lines 
+        // This test should FAIL - it demonstrates the bug where whitespace-only lines
         // don't produce newline tokens after whitespace token removal
         let input = "  \t  \n";
         let mut lexer = Lexer::new(input);
@@ -1256,7 +1256,14 @@ mod test {
         for (i, token) in tokens.iter().enumerate() {
             let start = token.span.start();
             let end = token.span.end();
-            println!("  Token {}: {:?} span {}..{} = {:?}", i, token.kind, start, end, &input[start..end]);
+            println!(
+                "  Token {}: {:?} span {}..{} = {:?}",
+                i,
+                token.kind,
+                start,
+                end,
+                &input[start..end]
+            );
         }
 
         // Should have at least one newline token, even if whitespace tokens are removed
@@ -1264,13 +1271,16 @@ mod test {
             .iter()
             .filter(|t| t.kind == PTokenKind::Newline)
             .collect();
-        
+
         assert_eq!(
             newline_tokens.len(),
             1,
             "Should have exactly one newline token even for whitespace-only input, but got {} tokens total: {:?}",
             tokens.len(),
-            tokens.iter().map(|t| format!("{:?}", t.kind)).collect::<Vec<_>>()
+            tokens
+                .iter()
+                .map(|t| format!("{:?}", t.kind))
+                .collect::<Vec<_>>()
         );
     }
 
@@ -1335,7 +1345,10 @@ mod test {
 
         // EXPECTED: TWO ROF tokens - "rof means..." closes FOR, then "rof" is standalone
         // The first "rof means..." is valid ROF per grammar (rof + this_string)
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
         assert_eq!(
             rof_tokens.len(),
             2,
@@ -1372,8 +1385,15 @@ mod test {
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
 
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
-        assert_eq!(rof_tokens.len(), 1, "Only the final 'rof' should be detected");
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
+        assert_eq!(
+            rof_tokens.len(),
+            1,
+            "Only the final 'rof' should be detected"
+        );
     }
 
     #[test]
@@ -1386,8 +1406,14 @@ mod test {
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
 
-        let for_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::For).collect();
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let for_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::For)
+            .collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
 
         assert_eq!(for_tokens.len(), 1, "Only outer FOR detected");
         assert_eq!(rof_tokens.len(), 1, "Only final ROF detected");
@@ -1404,7 +1430,10 @@ mod test {
         let tokens = lexer.tokens();
 
         // "label rof" is not detected as ROF because "label" comes first
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
         assert_eq!(
             rof_tokens.len(),
             1,
@@ -1431,7 +1460,10 @@ mod test {
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
 
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
         assert_eq!(
             rof_tokens.len(),
             1,
@@ -1450,7 +1482,10 @@ mod test {
         let tokens = lexer.tokens();
 
         // ROF should be recognized even with trailing conditional
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
         assert_eq!(
             rof_tokens.len(),
             1,
@@ -1491,16 +1526,21 @@ mod test {
 
     #[test]
     fn test_deeply_nested_for_three_levels() {
-        let input =
-            "for OUTER\n  for MIDDLE\n    for INNER\n      code\n    rof\n  rof\nrof\n";
+        let input = "for OUTER\n  for MIDDLE\n    for INNER\n      code\n    rof\n  rof\nrof\n";
 
         let mut lexer = Lexer::new(input);
         lexer.lex_to_end().unwrap();
         let tokens = lexer.tokens();
 
         // Only outer FOR and outer ROF should be tokens
-        let for_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::For).collect();
-        let rof_tokens: Vec<_> = tokens.iter().filter(|t| t.kind == PTokenKind::Rof).collect();
+        let for_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::For)
+            .collect();
+        let rof_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == PTokenKind::Rof)
+            .collect();
 
         assert_eq!(for_tokens.len(), 1, "Only outer FOR should be a token");
         assert_eq!(rof_tokens.len(), 1, "Only outer ROF should be a token");

@@ -192,8 +192,7 @@ impl App {
         if row == s.y && col >= s.x && col < s.x + s.width && s.width > 0 {
             let frac = (col - s.x) as u64;
             let denom = (s.width - 1).max(1) as u64;
-            let target =
-                (frac * self.player.max_ticks()) / denom;
+            let target = (frac * self.player.max_ticks()) / denom;
             self.player.pause();
             self.player.seek(target);
             return;
@@ -543,8 +542,7 @@ impl App {
                 }
             },
             ("break" | "b", _) => {
-                self.palette_feedback =
-                    Some("usage: break pc|write <addr>  |  break clear".into());
+                self.palette_feedback = Some("usage: break pc|write <addr>  |  break clear".into());
             }
             _ => {
                 self.palette_feedback = Some(format!("unknown: {cmd}"));
@@ -574,8 +572,7 @@ impl App {
             let Some(src) = self.sources.get(wid) else {
                 continue;
             };
-            let offset =
-                ((pc as u64 + core_size - w.position as u64) % core_size) as usize;
+            let offset = ((pc as u64 + core_size - w.position as u64) % core_size) as usize;
             if let Some(line) = src
                 .listing
                 .instructions

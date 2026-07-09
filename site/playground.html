@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dmars · Core War in the browser</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./">
+        <span class="brand-mark">◆</span>
+        <strong>dmars</strong>
+        <span class="brand-sub">Core War in your browser</span>
+      </a>
+      <nav class="topbar-actions">
+        <label class="preset-label">
+          preset
+          <select id="preset">
+            <option value="imp-vs-dwarf" selected>Imp vs Dwarf</option>
+            <option value="imp-vs-imp">Imp vs Imp</option>
+            <option value="dwarf-vs-stone">Dwarf vs Stone</option>
+            <option value="single-imp">Solo Imp</option>
+          </select>
+        </label>
+        <a
+          class="ghost-btn"
+          href="https://corewar.co.uk/standards/icws94.txt"
+          target="_blank"
+          rel="noopener"
+          >ICWS'94 spec ↗</a
+        >
+      </nav>
+    </header>
+
+    <main class="layout">
+      <section class="editors">
+        <div class="panel editor" data-warrior-idx="0">
+          <header>
+            <span class="warrior-dot" style="--warrior-color: var(--w0)"></span>
+            <h2>Warrior A</h2>
+            <span class="editor-meta" id="meta-0">—</span>
+          </header>
+          <textarea id="src-0" spellcheck="false"></textarea>
+          <footer id="diag-0" class="diag"></footer>
+        </div>
+        <div class="panel editor" data-warrior-idx="1">
+          <header>
+            <span class="warrior-dot" style="--warrior-color: var(--w1)"></span>
+            <h2>Warrior B</h2>
+            <span class="editor-meta" id="meta-1">—</span>
+          </header>
+          <textarea id="src-1" spellcheck="false"></textarea>
+          <footer id="diag-1" class="diag"></footer>
+        </div>
+      </section>
+
+      <section class="controls panel">
+        <div class="control-row">
+          <button id="btn-reset" class="btn">Reset ↻</button>
+          <button id="btn-step" class="btn">Step ›</button>
+          <button id="btn-play" class="btn btn-primary">Play ▶</button>
+          <label class="speed">
+            speed
+            <input
+              id="speed"
+              type="range"
+              min="1"
+              max="5000"
+              value="400"
+              step="25"
+            />
+            <output id="speed-out">400</output>
+            <span class="muted">steps/frame</span>
+          </label>
+        </div>
+        <div class="control-row">
+          <label class="num">
+            core
+            <input id="core-size" type="number" value="8000" min="100" step="100" />
+          </label>
+          <label class="num">
+            max cycles
+            <input id="max-cycles" type="number" value="80000" min="100" step="1000" />
+          </label>
+          <label class="num">
+            max processes
+            <input id="max-processes" type="number" value="8000" min="1" />
+          </label>
+          <label class="num">
+            min distance
+            <input id="min-distance" type="number" value="100" min="1" />
+          </label>
+          <label class="checkbox">
+            <input id="random-positions" type="checkbox" checked />
+            random positions
+          </label>
+        </div>
+        <div class="status-row">
+          <span class="status-chip" id="status-outcome">idle</span>
+          <span class="status-chip" id="status-cycle">cycle 0 / 80000</span>
+          <span class="status-chip" id="status-alive">alive 0</span>
+        </div>
+      </section>
+
+      <section class="core-view panel">
+        <header>
+          <h2>Core memory</h2>
+          <span class="legend">
+            <span class="legend-dot" style="--c: var(--w0)"></span>A
+            <span class="legend-dot" style="--c: var(--w1)"></span>B
+            <span class="legend-dot" style="--c: var(--exec)"></span>exec
+            <span class="legend-dot" style="--c: var(--dead)"></span>dead
+          </span>
+        </header>
+        <canvas id="core-canvas"></canvas>
+        <footer class="hoverline" id="hoverline">hover a cell…</footer>
+      </section>
+
+      <section class="warriors-panel panel">
+        <h2>Processes</h2>
+        <div id="warrior-list"></div>
+      </section>
+
+      <aside class="legend-panel panel">
+        <details open>
+          <summary>Tips</summary>
+          <ul>
+            <li>Compile errors show inline in each editor.</li>
+            <li>Every cell is coloured by who last wrote it; brightness decays with age.</li>
+            <li>Click a cell to pin its disassembly at the bottom of the core view.</li>
+            <li>The preset dropdown is a convenient starting point — edit either textarea freely.</li>
+          </ul>
+        </details>
+      </aside>
+    </main>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

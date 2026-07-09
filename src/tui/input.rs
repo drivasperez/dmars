@@ -64,7 +64,10 @@ pub enum Action {
     /// `dx = ±1` = one cell horizontally; `dy = ±1` = one grid row
     /// (the grid cell below / above the current one — distance
     /// depends on the current `cols` which the caller tracks).
-    MoveCursor { dx: i32, dy: i32 },
+    MoveCursor {
+        dx: i32,
+        dy: i32,
+    },
     /// Open the inspector popover for the cell under the cursor.
     OpenInspector,
     /// Generic "back out" (Esc). App decides what to close based on
@@ -116,18 +119,10 @@ fn dispatch_normal(key: KeyEvent) -> Option<Action> {
         (KeyCode::Char('H'), _) => Some(Action::JumpPercent(-10)),
         (KeyCode::Char('g'), _) => Some(Action::BeginGoto),
         (KeyCode::Tab, _) => Some(Action::CycleFocus),
-        (KeyCode::Char('h'), _) | (KeyCode::Left, _) => {
-            Some(Action::MoveCursor { dx: -1, dy: 0 })
-        }
-        (KeyCode::Char('l'), _) | (KeyCode::Right, _) => {
-            Some(Action::MoveCursor { dx: 1, dy: 0 })
-        }
-        (KeyCode::Char('k'), _) | (KeyCode::Up, _) => {
-            Some(Action::MoveCursor { dx: 0, dy: -1 })
-        }
-        (KeyCode::Char('j'), _) | (KeyCode::Down, _) => {
-            Some(Action::MoveCursor { dx: 0, dy: 1 })
-        }
+        (KeyCode::Char('h'), _) | (KeyCode::Left, _) => Some(Action::MoveCursor { dx: -1, dy: 0 }),
+        (KeyCode::Char('l'), _) | (KeyCode::Right, _) => Some(Action::MoveCursor { dx: 1, dy: 0 }),
+        (KeyCode::Char('k'), _) | (KeyCode::Up, _) => Some(Action::MoveCursor { dx: 0, dy: -1 }),
+        (KeyCode::Char('j'), _) | (KeyCode::Down, _) => Some(Action::MoveCursor { dx: 0, dy: 1 }),
         (KeyCode::Enter, _) => Some(Action::OpenInspector),
         (KeyCode::Char(':'), _) => Some(Action::BeginPalette),
         (KeyCode::Char('f'), _) => Some(Action::ToggleFocusMode),
@@ -233,8 +228,14 @@ mod tests {
         assert_eq!(normal(k(KeyCode::Char('.'))), Some(Action::StepForward(1)));
         assert_eq!(normal(k(KeyCode::Char(','))), Some(Action::StepBackward(1)));
         assert_eq!(normal(k(KeyCode::Char('>'))), Some(Action::StepForward(10)));
-        assert_eq!(normal(k(KeyCode::Char('<'))), Some(Action::StepBackward(10)));
-        assert_eq!(normal(shift(KeyCode::Char('>'))), Some(Action::StepForward(10)));
+        assert_eq!(
+            normal(k(KeyCode::Char('<'))),
+            Some(Action::StepBackward(10))
+        );
+        assert_eq!(
+            normal(shift(KeyCode::Char('>'))),
+            Some(Action::StepForward(10))
+        );
     }
 
     #[test]
@@ -251,7 +252,10 @@ mod tests {
     #[test]
     fn jump_percent_bindings() {
         assert_eq!(normal(k(KeyCode::Char('L'))), Some(Action::JumpPercent(10)));
-        assert_eq!(normal(k(KeyCode::Char('H'))), Some(Action::JumpPercent(-10)));
+        assert_eq!(
+            normal(k(KeyCode::Char('H'))),
+            Some(Action::JumpPercent(-10))
+        );
     }
 
     #[test]

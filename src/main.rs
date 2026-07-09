@@ -157,15 +157,26 @@ fn render_load_file(listing: &ListingOutput) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     match &listing.org {
-        Some(OrgTarget::Numeric(n)) => writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", n).unwrap(),
-        Some(OrgTarget::Symbolic(s)) => writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", s).unwrap(),
+        Some(OrgTarget::Numeric(n)) => {
+            writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", n).unwrap()
+        }
+        Some(OrgTarget::Symbolic(s)) => {
+            writeln!(out, "{:6} {:>3}{:3}  {:>6}", "", "ORG", "", s).unwrap()
+        }
         None => {}
     }
     for inst in &listing.instructions {
         writeln!(
             out,
             "{:6} {:>3}.{:<2} {}{:6}, {}{:6} {:<4}",
-            "", inst.opcode, inst.modifier, inst.a_mode, inst.a_value, inst.b_mode, inst.b_value, "",
+            "",
+            inst.opcode,
+            inst.modifier,
+            inst.a_mode,
+            inst.a_value,
+            inst.b_mode,
+            inst.b_value,
+            "",
         )
         .unwrap();
     }
@@ -253,6 +264,14 @@ struct RunArgs {
     /// round's simulation still ran everything up to that point).
     #[arg(long = "trace-max-cycles", value_name = "N")]
     trace_max_cycles: Option<u64>,
+
+    /// Rounds to run concurrently (default: all CPU cores). Rounds
+    /// are independent battles unless a warrior uses P-space (LDP/
+    /// STP), in which case later rounds read state written by earlier
+    /// ones and the run drops to serial regardless of this flag. The
+    /// tally and per-round output are identical at any job count.
+    #[arg(short = 'j', long, value_name = "N")]
+    jobs: Option<usize>,
 
     /// Suppress per-round lines.
     #[arg(short = 'q', long)]
@@ -357,6 +376,61 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     let mut wins = vec![0u32; sources.len()];
     let mut ties = 0u32;
     let mut last_round_cycles = 0u64;
+
+    // Rounds are independent battles *unless* P-space is observable:
+    // the store (per-warrior last_result + PIN-shared cells) threads
+    // from round to round, and LDP is the only reader. Opcodes can't
+    // be synthesized at runtime — arithmetic writes operand fields
+    // only, and MOV.I copies existing cells — so "no LDP/STP in any
+    // load image" guarantees no round ever reads P-space, and the
+    // rounds can run concurrently with per-round positions and
+    // starters precomputed above. Trace output drives a single round
+    // interactively, so it stays on the serial path too.
+    let uses_pspace = sources
+        .iter()
+        .any(|(_, listing)| listing_uses_pspace(listing));
+    let jobs = args
+        .jobs
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+        })
+        .clamp(1, args.rounds.max(1) as usize);
+    let parallel = jobs > 1
+        && args.rounds > 1
+        && !uses_pspace
+        && !matches!(args.output, OutputFormat::Trace | OutputFormat::Events);
+
+    if parallel {
+        let results = run_rounds_parallel(&sources, &per_round_positions, args, limit, jobs)?;
+        for (round, result) in results.iter().enumerate() {
+            last_round_cycles = result.cycles;
+            match result.outcome {
+                Outcome::Winner(w) => wins[w] += 1,
+                Outcome::Tie | Outcome::AllDead => ties += 1,
+                Outcome::NoWarriors => {
+                    return Err(RunError::Config("no warriors loaded".into()));
+                }
+            }
+            if !args.quiet {
+                eprintln!(
+                    "round {}/{}: {} ({} cycles)",
+                    round + 1,
+                    args.rounds,
+                    describe_outcome(result, &sources),
+                    result.cycles
+                );
+            }
+        }
+        match args.output {
+            OutputFormat::Trace | OutputFormat::Events => unreachable!("trace is serial"),
+            OutputFormat::Tally => print_tally(&wins, ties),
+            OutputFormat::Json => print_json(&wins, ties, args.rounds, last_round_cycles),
+        }
+        return Ok(());
+    }
+
     // P-space persists across rounds (per pmars). The store retains
     // both per-warrior last_result and (optionally shared via PIN) cell
     // slots so all round-to-round state threads through unchanged.
@@ -420,6 +494,120 @@ fn run_simulator(args: &RunArgs) -> Result<(), RunError> {
     Ok(())
 }
 
+/// Does this warrior's load image contain a P-space opcode? LDP is
+/// the only reader of round-to-round P-space state (STP the only
+/// writer), and opcodes cannot appear at runtime that weren't in some
+/// load image — arithmetic mutates operand fields only, and MOV.I
+/// copies cells that already exist. So a `false` here for every
+/// warrior proves rounds are observationally independent.
+fn listing_uses_pspace(listing: &ListingOutput) -> bool {
+    use dmars::sim::Op;
+    listing
+        .instructions
+        .iter()
+        .any(|inst| matches!(Op::parse(&inst.opcode), Some(Op::Ldp | Op::Stp)))
+}
+
+/// Run one self-contained round: fresh battle, fresh P-space store.
+/// Only valid when no warrior uses P-space (see
+/// [`listing_uses_pspace`]) — the fresh store's contents are then
+/// unobservable, so the outcome matches the serial store-threading
+/// path exactly.
+fn run_one_round(
+    sources: &[(PathBuf, ListingOutput)],
+    positions: &[u32],
+    args: &RunArgs,
+    limit: u32,
+    starter: usize,
+) -> Result<RoundResult, RunError> {
+    let core_size = args.core_size as u32;
+    let pspace_size = (args.core_size / 16).max(1) as usize;
+    let mut battle = Battle::with_pspaces(
+        core_size as usize,
+        args.max_cycles as u64,
+        args.max_processes as u32,
+        PSpaceStore::new(pspace_size, core_size),
+    );
+    battle.set_limit(limit);
+    for ((path, listing), pos) in sources.iter().zip(positions.iter()) {
+        battle
+            .load(
+                Some(path.display().to_string()),
+                listing,
+                *pos,
+                args.max_length as usize,
+            )
+            .map_err(|e| RunError::Load {
+                path: path.clone(),
+                source: e,
+            })?;
+    }
+    Ok(battle.run_from(starter))
+}
+
+/// Run all rounds across `jobs` worker threads and return the results
+/// in round order. Workers claim rounds dynamically off a shared
+/// atomic counter, which keeps them balanced even when round lengths
+/// vary wildly (an early kill is ~100× shorter than a max-cycles
+/// tie), and each collects its own `(round, result)` pairs so the
+/// result path needs no locks.
+fn run_rounds_parallel(
+    sources: &[(PathBuf, ListingOutput)],
+    per_round_positions: &[Vec<u32>],
+    args: &RunArgs,
+    limit: u32,
+    jobs: usize,
+) -> Result<Vec<RoundResult>, RunError> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let total = args.rounds as usize;
+    let next_round = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    let mut slots: Vec<Option<Result<RoundResult, RunError>>> = Vec::new();
+    slots.resize_with(total, || None);
+
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(jobs);
+        for _ in 0..jobs {
+            handles.push(scope.spawn(|| {
+                let mut out: Vec<(usize, Result<RoundResult, RunError>)> = Vec::new();
+                while !abort.load(Ordering::Relaxed) {
+                    let round = next_round.fetch_add(1, Ordering::Relaxed);
+                    if round >= total {
+                        break;
+                    }
+                    let starter = round % sources.len();
+                    let result =
+                        run_one_round(sources, &per_round_positions[round], args, limit, starter);
+                    if result.is_err() {
+                        abort.store(true, Ordering::Relaxed);
+                    }
+                    out.push((round, result));
+                }
+                out
+            }));
+        }
+        for handle in handles {
+            for (round, result) in handle.join().expect("round worker panicked") {
+                slots[round] = Some(result);
+            }
+        }
+    });
+
+    let mut results = Vec::with_capacity(total);
+    for slot in slots {
+        match slot {
+            Some(Ok(result)) => results.push(result),
+            Some(Err(e)) => return Err(e),
+            // Rounds are claimed off the counter in index order, so an
+            // unclaimed (never-run) slot can only appear at an index
+            // above an errored round — and that error returns first.
+            None => unreachable!("unclaimed round without a preceding error"),
+        }
+    }
+    Ok(results)
+}
+
 /// Compute warrior starting positions for each round.
 ///
 /// For a 2-warrior battle, mirrors pmars's `-F`/seed-driven flow: round 1
@@ -478,12 +666,8 @@ fn resolve_positions(
     };
 
     if n == 2 {
-        let positions = rng::positions_for_2warrior_from_seed(
-            initial_seed,
-            rounds,
-            core_size,
-            separation,
-        );
+        let positions =
+            rng::positions_for_2warrior_from_seed(initial_seed, rounds, core_size, separation);
         return Ok(positions.into_iter().map(|p| vec![0, p]).collect());
     }
 
@@ -559,9 +743,13 @@ fn parse_pc_breakpoint(
     let err = |msg: String| RunError::Config(format!("--break-on-pc {spec:?}: {msg}"));
     let (addr_str, warrior) = match spec.split_once(':') {
         Some((addr, w)) => {
-            let wid: usize = w.parse().map_err(|_| err(format!("warrior id {w:?} is not a number")))?;
+            let wid: usize = w
+                .parse()
+                .map_err(|_| err(format!("warrior id {w:?} is not a number")))?;
             if wid >= n_warriors {
-                return Err(err(format!("warrior {wid} out of range (loaded {n_warriors})")));
+                return Err(err(format!(
+                    "warrior {wid} out of range (loaded {n_warriors})"
+                )));
             }
             (addr, Some(wid))
         }
@@ -579,7 +767,15 @@ fn print_tally(wins: &[u32], ties: u32) {
 }
 
 fn print_json(wins: &[u32], ties: u32, rounds: i64, last_cycles: u64) {
-    println!("{}", JsonReport { wins, ties, rounds, last_cycles });
+    println!(
+        "{}",
+        JsonReport {
+            wins,
+            ties,
+            rounds,
+            last_cycles
+        }
+    );
 }
 
 struct JsonReport<'a> {
@@ -719,25 +915,15 @@ fn run_watch(args: &RunArgs) -> Result<(), RunError> {
 #[derive(Debug, thiserror::Error)]
 enum RunError {
     #[error("reading {path}: {source}", path = path.display())]
-    Read {
-        path: PathBuf,
-        source: io::Error,
-    },
+    Read { path: PathBuf, source: io::Error },
     #[error("writing {path}: {source}", path = path.display())]
-    WriteFile {
-        path: PathBuf,
-        source: io::Error,
-    },
+    WriteFile { path: PathBuf, source: io::Error },
     #[error("writing to stdout: {0}")]
     Write(io::Error),
     #[error(transparent)]
     Assemble(#[from] AssembleError),
     #[error("loading {path}: {source}", path = path.display())]
-    Load {
-        path: PathBuf,
-        source: LoadError,
-    },
+    Load { path: PathBuf, source: LoadError },
     #[error("config: {0}")]
     Config(String),
 }
-

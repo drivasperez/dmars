@@ -1,0 +1,13 @@
+{
+  "name": "dmars",
+  "compatibility_date": "2026-07-08",
+  "assets": {
+    "directory": "./dist",
+  },
+  "routes": [
+    {
+      "pattern": "dmars.drpz.xyz/*",
+      "zone_name": "drpz.xyz",
+    },
+  ],
+}

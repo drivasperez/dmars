@@ -45,17 +45,6 @@ struct Operand {
     b_field: u32,
 }
 
-impl Operand {
-    /// Read the captured value of `field`.
-    #[inline]
-    fn read(&self, field: Field) -> u32 {
-        match field {
-            Field::A => self.a_field,
-            Field::B => self.b_field,
-        }
-    }
-}
-
 /// Evaluate one operand, applying any pre-decrement / post-increment side
 /// effects to the *base* cell (the cell at `pc + value`).
 ///
@@ -63,6 +52,11 @@ impl Operand {
 /// `cs`, the fold is a no-op and `fold()` collapses to plain `add_mod`.
 /// Smaller limits restrict the accessible range to `[pc - limit/2,
 /// pc + limit/2]` modulo core size (pmars's `foldr`/`foldw`, sim.c:221).
+// `inline(always)`: called twice per executed instruction with seven
+// arguments and a 12-byte struct return; too big for LLVM's default
+// inlining threshold but hot enough that keeping it out-of-line costs
+// ~13% of round time (operand spills + missed const-prop into `step`).
+#[inline(always)]
 fn eval_operand(
     core: &mut Core,
     pc: u32,
@@ -86,8 +80,8 @@ fn eval_operand(
             let cell = core.get(addr);
             Operand {
                 addr,
-                a_field: cell.a,
-                b_field: cell.b,
+                a_field: cell.a(),
+                b_field: cell.b(),
             }
         }
         Mode::BIndirect
@@ -103,36 +97,40 @@ fn eval_operand(
                 Mode::AIndirect | Mode::APredecrement | Mode::APostincrement
             );
 
-            let mut offset = if use_a_field { base.a } else { base.b };
+            let mut offset = if use_a_field { base.a() } else { base.b() };
 
             // Predecrement: do the decrement *before* using the offset.
             if matches!(mode, Mode::BPredecrement | Mode::APredecrement) {
                 offset = if offset == 0 { cs - 1 } else { offset - 1 };
                 if use_a_field {
-                    base.a = offset;
+                    base.set_a(offset);
                 } else {
-                    base.b = offset;
+                    base.set_b(offset);
                 }
                 core.set(base_addr, base);
             }
 
             let addr = fold(base_addr, offset, cs, limit);
             let final_cell = core.get(addr);
-            let a_field = final_cell.a;
-            let b_field = final_cell.b;
+            let a_field = final_cell.a();
+            let b_field = final_cell.b();
 
             // Postincrement: bump *after* the read.
             if matches!(mode, Mode::BPostincrement | Mode::APostincrement) {
                 let new = if offset + 1 == cs { 0 } else { offset + 1 };
                 if use_a_field {
-                    base.a = new;
+                    base.set_a(new);
                 } else {
-                    base.b = new;
+                    base.set_b(new);
                 }
                 core.set(base_addr, base);
             }
 
-            Operand { addr, a_field, b_field }
+            Operand {
+                addr,
+                a_field,
+                b_field,
+            }
         }
     }
 }
@@ -187,6 +185,24 @@ fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
 /// size, which makes `fold()` a no-op and preserves the unrestricted
 /// addressing model. Smaller values restrict operand addresses to a
 /// `±limit/2` window around `pc` (sim.c:221).
+/// Packed `Cell::modes` values for the two dominant mode pairs — the
+/// keys of `step`'s operand fast path.
+const MODES_DIRECT_DIRECT: u8 = ((Mode::Direct as u8) << 4) | (Mode::Direct as u8);
+const MODES_IMM_DIRECT: u8 = ((Mode::Immediate as u8) << 4) | (Mode::Direct as u8);
+
+/// Direct-mode operand: resolve `pc + value` and capture the cell's
+/// fields. The `$` arm of `eval_operand`, extracted for the fast path.
+#[inline(always)]
+fn direct_operand(core: &Core, pc: u32, value: u32, cs: u32, limit: u32) -> Operand {
+    let addr = fold(pc, value, cs, limit);
+    let cell = core.get(addr);
+    Operand {
+        addr,
+        a_field: cell.a(),
+        b_field: cell.b(),
+    }
+}
+
 pub fn step(
     core: &mut Core,
     warrior: &mut Warrior,
@@ -196,8 +212,34 @@ pub fn step(
 ) -> StepOutcome {
     let cs = core.size() as u32;
     let ir = core.get(pc);
-    let a_op = eval_operand(core, pc, ir.a_mode(), ir.a, ir.a, ir.b, limit);
-    let b_op = eval_operand(core, pc, ir.b_mode(), ir.b, ir.a, ir.b, limit);
+    // Operand fast path: dispatch once on the packed modes byte for
+    // the two pairs that dominate executed instructions — `$,$`
+    // (which the initial-core `DAT.F $0, $0` fill also hits, so every
+    // bombed or empty cell executes through it) and `#,$`. Both are
+    // side-effect-free, so skipping the generic per-mode dispatch is
+    // purely a code-shape win: one compare instead of two dependent
+    // 8-way matches.
+    let (a_op, b_op) = match ir.modes() {
+        MODES_DIRECT_DIRECT => (
+            direct_operand(core, pc, ir.a(), cs, limit),
+            direct_operand(core, pc, ir.b(), cs, limit),
+        ),
+        MODES_IMM_DIRECT => (
+            Operand {
+                addr: pc,
+                a_field: ir.a(),
+                b_field: ir.b(),
+            },
+            direct_operand(core, pc, ir.b(), cs, limit),
+        ),
+        _ => {
+            // A-operand first: its pre/post side effects must land
+            // before the B-operand reads the core.
+            let a = eval_operand(core, pc, ir.a_mode(), ir.a(), ir.a(), ir.b(), limit);
+            let b = eval_operand(core, pc, ir.b_mode(), ir.b(), ir.a(), ir.b(), limit);
+            (a, b)
+        }
+    };
 
     let op = ir.op();
     let modifier = ir.modifier();
@@ -252,14 +294,24 @@ pub fn step(
             StepOutcome::Continue
         }
         Op::Jmz => {
-            // Jump if every tested field of B-operand is zero.
-            let take = modifier.b_test_fields().iter().all(|f| b_op.read(*f) == 0);
+            // Jump if every tested field of B-operand is zero. Which
+            // field(s) the modifier tests: .A/.BA → A, .B/.AB → B,
+            // .F/.X/.I → both.
+            let take = match modifier {
+                Modifier::A | Modifier::BA => b_op.a_field == 0,
+                Modifier::B | Modifier::AB => b_op.b_field == 0,
+                Modifier::F | Modifier::X | Modifier::I => b_op.a_field == 0 && b_op.b_field == 0,
+            };
             warrior.push(if take { a_op.addr } else { next_pc });
             StepOutcome::Continue
         }
         Op::Jmn => {
             // Jump if any tested field of B-operand is non-zero.
-            let take = modifier.b_test_fields().iter().any(|f| b_op.read(*f) != 0);
+            let take = match modifier {
+                Modifier::A | Modifier::BA => b_op.a_field != 0,
+                Modifier::B | Modifier::AB => b_op.b_field != 0,
+                Modifier::F | Modifier::X | Modifier::I => b_op.a_field != 0 || b_op.b_field != 0,
+            };
             warrior.push(if take { a_op.addr } else { next_pc });
             StepOutcome::Continue
         }
@@ -268,16 +320,23 @@ pub fn step(
             // Jump if any post-decrement value is non-zero (matches
             // pmars's `if (... == 1) break` convention: pre-dec == 1
             // ⟺ post-dec == 0).
+            let dec = |v: u32| if v == 0 { cs - 1 } else { v - 1 };
             let mut c = core.get(b_op.addr);
-            let mut any_nonzero = false;
-            for &f in modifier.b_test_fields() {
-                let cur = f.of_cell(&c);
-                let new = if cur == 0 { cs - 1 } else { cur - 1 };
-                f.set_in_cell(&mut c, new);
-                if new != 0 {
-                    any_nonzero = true;
+            let any_nonzero = match modifier {
+                Modifier::A | Modifier::BA => {
+                    c.set_a(dec(c.a()));
+                    c.a() != 0
                 }
-            }
+                Modifier::B | Modifier::AB => {
+                    c.set_b(dec(c.b()));
+                    c.b() != 0
+                }
+                Modifier::F | Modifier::X | Modifier::I => {
+                    c.set_a(dec(c.a()));
+                    c.set_b(dec(c.b()));
+                    c.a() != 0 || c.b() != 0
+                }
+            };
             core.set(b_op.addr, c);
             warrior.push(if any_nonzero { a_op.addr } else { next_pc });
             StepOutcome::Continue
@@ -285,12 +344,20 @@ pub fn step(
 
         Op::Cmp | Op::Seq => {
             let equal = compare_eq(core, modifier, &a_op, &b_op);
-            warrior.push(if equal { add_mod(next_pc, 1, cs) } else { next_pc });
+            warrior.push(if equal {
+                add_mod(next_pc, 1, cs)
+            } else {
+                next_pc
+            });
             StepOutcome::Continue
         }
         Op::Sne => {
             let equal = compare_eq(core, modifier, &a_op, &b_op);
-            warrior.push(if !equal { add_mod(next_pc, 1, cs) } else { next_pc });
+            warrior.push(if !equal {
+                add_mod(next_pc, 1, cs)
+            } else {
+                next_pc
+            });
             StepOutcome::Continue
         }
         Op::Slt => {
@@ -351,9 +418,9 @@ fn exec_ldp(
 ) {
     let (index, dest_field) = match modifier {
         Modifier::A => (a.a_field, Field::A),
-        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (ir.a, Field::B),
+        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (ir.a(), Field::B),
         Modifier::AB => (a.a_field, Field::B),
-        Modifier::BA => (ir.a, Field::A),
+        Modifier::BA => (ir.a(), Field::A),
     };
     let mut dest = core.get(b.addr);
     dest_field.set_in_cell(&mut dest, pspace.read(index));
@@ -364,22 +431,20 @@ fn exec_ldp(
 /// with LDP, modifiers with source B use the raw IR values for both
 /// the pspace index and the stored value; modifier .A and .AB source
 /// from resolved A-operand / B-operand A-fields.
-fn exec_stp(
-    pspace: &mut PSpaceView<'_>,
-    modifier: Modifier,
-    ir: Cell,
-    a: &Operand,
-    b: &Operand,
-) {
+fn exec_stp(pspace: &mut PSpaceView<'_>, modifier: Modifier, ir: Cell, a: &Operand, b: &Operand) {
     let (index, value) = match modifier {
         Modifier::A => (b.a_field, a.a_field),
-        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (ir.b, ir.a),
-        Modifier::AB => (ir.b, a.a_field),
-        Modifier::BA => (b.a_field, ir.a),
+        Modifier::B | Modifier::F | Modifier::X | Modifier::I => (ir.b(), ir.a()),
+        Modifier::AB => (ir.b(), a.a_field),
+        Modifier::BA => (b.a_field, ir.a()),
     };
     pspace.write(index, value);
 }
 
+// `inline(always)`: MOV is the most common opcode in real warriors and
+// LLVM leaves this out-of-line by default; inlining it into `step`'s
+// dispatch is worth a measured 2-3% of round time.
+#[inline(always)]
 fn exec_mov(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand) {
     if modifier == Modifier::I {
         // Whole-cell copy with a quirk: pmars copies opcode/modes from
@@ -389,12 +454,7 @@ fn exec_mov(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand) {
         // postincrement that mutated the source cell itself. See pmars
         // sim.c ~line 1357.
         let src = core.get(a.addr);
-        let mut dest = core.get(b.addr);
-        dest.op = src.op;
-        dest.modes = src.modes;
-        dest.a = a.a_field;
-        dest.b = a.b_field;
-        core.set(b.addr, dest);
+        core.set(b.addr, src.with_fields(a.a_field, a.b_field));
         return;
     }
     apply_field_ops(core, modifier, a, b, |s, _| s);
@@ -403,13 +463,34 @@ fn exec_mov(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand) {
 /// For each field-op that the modifier specifies, write
 /// `f(a_field_of_a_operand, b_field_of_b_operand)` into the
 /// destination field. Drives MOV (non-I) and the arithmetic family.
+///
+/// The per-modifier arms are spelled out (rather than iterating a
+/// `field_ops()`-style table) so that each is straight-line code: the
+/// table walk was a data-dependent loop with per-element field
+/// decoding, executed for every arithmetic instruction. With
+/// `inline(always)` the `match` merges into the caller's dispatch and
+/// LLVM compiles the (op, modifier) space into jump tables of
+/// specialized bodies. The `(src_a, src_b, dst)` triples mirror the
+/// ICWS'94 modifier table in the module docs above.
+#[inline(always)]
 fn apply_field_ops<F>(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand, f: F)
 where
     F: Fn(u32, u32) -> u32,
 {
     let mut dest = core.get(b.addr);
-    for &(sa, sb, dst) in modifier.field_ops() {
-        dst.set_in_cell(&mut dest, f(a.read(sa), b.read(sb)));
+    match modifier {
+        Modifier::A => dest.set_a(f(a.a_field, b.a_field)),
+        Modifier::B => dest.set_b(f(a.b_field, b.b_field)),
+        Modifier::AB => dest.set_b(f(a.a_field, b.b_field)),
+        Modifier::BA => dest.set_a(f(a.b_field, b.a_field)),
+        Modifier::F | Modifier::I => {
+            dest.set_a(f(a.a_field, b.a_field));
+            dest.set_b(f(a.b_field, b.b_field));
+        }
+        Modifier::X => {
+            dest.set_b(f(a.a_field, b.b_field));
+            dest.set_a(f(a.b_field, b.a_field));
+        }
     }
     core.set(b.addr, dest);
 }
@@ -418,47 +499,68 @@ where
 /// (and mark warrior as not surviving) when the divisor is zero. Per
 /// pmars: surviving fields are still written even when the other side
 /// divides by zero.
-fn apply_div_or_mod<F>(
-    core: &mut Core,
-    modifier: Modifier,
-    a: &Operand,
-    b: &Operand,
-    f: F,
-) -> bool
+#[inline(always)]
+fn apply_div_or_mod<F>(core: &mut Core, modifier: Modifier, a: &Operand, b: &Operand, f: F) -> bool
 where
     F: Fn(u32, u32) -> u32,
 {
-    let mut dest = core.get(b.addr);
+    let dest = core.get(b.addr);
+    let (mut da, mut db) = (dest.a(), dest.b());
     let mut survived = true;
-    for &(sa, sb, dst) in modifier.field_ops() {
-        let divisor = a.read(sa);
-        if divisor == 0 {
-            survived = false;
-            continue;
+    {
+        let mut field = |divisor: u32, cur: u32, dst: &mut u32| {
+            if divisor == 0 {
+                survived = false;
+            } else {
+                *dst = f(divisor, cur);
+            }
+        };
+        match modifier {
+            Modifier::A => field(a.a_field, b.a_field, &mut da),
+            Modifier::B => field(a.b_field, b.b_field, &mut db),
+            Modifier::AB => field(a.a_field, b.b_field, &mut db),
+            Modifier::BA => field(a.b_field, b.a_field, &mut da),
+            Modifier::F | Modifier::I => {
+                field(a.a_field, b.a_field, &mut da);
+                field(a.b_field, b.b_field, &mut db);
+            }
+            Modifier::X => {
+                field(a.a_field, b.b_field, &mut db);
+                field(a.b_field, b.a_field, &mut da);
+            }
         }
-        dst.set_in_cell(&mut dest, f(divisor, b.read(sb)));
     }
-    core.set(b.addr, dest);
+    core.set(b.addr, dest.with_fields(da, db));
     survived
 }
 
+#[inline(always)]
 fn compare_eq(core: &Core, modifier: Modifier, a: &Operand, b: &Operand) -> bool {
-    if modifier == Modifier::I {
+    match modifier {
         // Whole-cell compare against current state. Re-read both;
         // operand evaluation may have mutated either.
-        return core.get(a.addr) == core.get(b.addr);
+        Modifier::I => core.get(a.addr) == core.get(b.addr),
+        Modifier::A => a.a_field == b.a_field,
+        Modifier::B => a.b_field == b.b_field,
+        Modifier::AB => a.a_field == b.b_field,
+        Modifier::BA => a.b_field == b.a_field,
+        Modifier::F => a.a_field == b.a_field && a.b_field == b.b_field,
+        Modifier::X => a.a_field == b.b_field && a.b_field == b.a_field,
     }
-    modifier
-        .field_ops()
-        .iter()
-        .all(|&(sa, sb, _)| a.read(sa) == b.read(sb))
 }
 
+#[inline(always)]
 fn compare_lt(modifier: Modifier, a: &Operand, b: &Operand) -> bool {
-    modifier
-        .field_ops()
-        .iter()
-        .all(|&(sa, sb, _)| a.read(sa) < b.read(sb))
+    match modifier {
+        Modifier::A => a.a_field < b.a_field,
+        Modifier::B => a.b_field < b.b_field,
+        Modifier::AB => a.a_field < b.b_field,
+        Modifier::BA => a.b_field < b.a_field,
+        // SLT.I has no whole-cell meaning; ICWS'94 (and pmars) treat
+        // it as .F.
+        Modifier::F | Modifier::I => a.a_field < b.a_field && a.b_field < b.b_field,
+        Modifier::X => a.a_field < b.b_field && a.b_field < b.a_field,
+    }
 }
 
 /// Format a cell as a single line of disassembly, matching pmars's
@@ -469,9 +571,9 @@ pub fn disassemble(cell: Cell) -> String {
         cell.op().name(),
         cell.modifier().name(),
         cell.a_mode().glyph(),
-        cell.a,
+        cell.a(),
         cell.b_mode().glyph(),
-        cell.b
+        cell.b()
     )
 }
 
@@ -514,11 +616,14 @@ mod tests {
     fn dat_dies_immediately() {
         let (mut core, mut warrior, mut pspace) = one_warrior("DAT.F #0, #0\nEND\n", 8000);
         let pc = warrior.pop().unwrap();
-        assert_eq!({
-            let cs = core.size() as u32;
-            let cells = pspace.cells_mut(warrior.pspace_slot);
-            step(&mut core, &mut warrior, cells, pc, cs)
-        }, StepOutcome::Died);
+        assert_eq!(
+            {
+                let cs = core.size() as u32;
+                let cells = pspace.cells_mut(warrior.pspace_slot);
+                step(&mut core, &mut warrior, cells, pc, cs)
+            },
+            StepOutcome::Died
+        );
         assert!(!warrior.is_alive());
     }
 
@@ -528,10 +633,10 @@ mod tests {
         for cycle in 0..16 {
             let pc = warrior.pop().unwrap();
             let outcome = {
-            let cs = core.size() as u32;
-            let cells = pspace.cells_mut(warrior.pspace_slot);
-            step(&mut core, &mut warrior, cells, pc, cs)
-        };
+                let cs = core.size() as u32;
+                let cells = pspace.cells_mut(warrior.pspace_slot);
+                step(&mut core, &mut warrior, cells, pc, cs)
+            };
             assert_eq!(outcome, StepOutcome::Continue, "cycle {cycle}");
             // After the move, the next cell should also be a MOV.
             let next_pc = (pc + 1) % 8;
@@ -546,11 +651,14 @@ mod tests {
         for _ in 0..5 {
             let pc = warrior.pop().unwrap();
             assert_eq!(pc, 0);
-            assert_eq!({
-            let cs = core.size() as u32;
-            let cells = pspace.cells_mut(warrior.pspace_slot);
-            step(&mut core, &mut warrior, cells, pc, cs)
-        }, StepOutcome::Continue);
+            assert_eq!(
+                {
+                    let cs = core.size() as u32;
+                    let cells = pspace.cells_mut(warrior.pspace_slot);
+                    step(&mut core, &mut warrior, cells, pc, cs)
+                },
+                StepOutcome::Continue
+            );
         }
     }
 
@@ -605,8 +713,8 @@ mod tests {
             step(&mut core, &mut warrior, cells, pc, cs)
         };
         let target = core.get(1);
-        assert_eq!(target.b, 15); // 10 + 5
-        assert_eq!(target.a, 0); // unchanged
+        assert_eq!(target.b(), 15); // 10 + 5
+        assert_eq!(target.a(), 0); // unchanged
     }
 
     #[test]
@@ -710,7 +818,7 @@ mod tests {
         };
         // base cell at pc+2 had b=5, predec to 4, then MOV writes the
         // instruction to pc+2+4 = pc+6.
-        assert_eq!(core.get(2).b, 4);
+        assert_eq!(core.get(2).b(), 4);
         assert_eq!(core.get(6).op(), Op::Mov);
     }
 }

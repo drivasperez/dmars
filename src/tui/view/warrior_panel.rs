@@ -44,7 +44,9 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         let name_style = if alive {
             Style::default().fg(swatch).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray).add_modifier(Modifier::CROSSED_OUT)
+            Style::default()
+                .fg(Color::DarkGray)
+                .add_modifier(Modifier::CROSSED_OUT)
         };
 
         let current_pc = w.peek_head_pc();
@@ -68,8 +70,12 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         } else {
             // Skip the head PC — that's already shown as "PC N"
             // above. Show the next 3 then indicate overflow.
-            let remaining: Vec<String> =
-                queue.iter().skip(1).take(3).map(|p| p.to_string()).collect();
+            let remaining: Vec<String> = queue
+                .iter()
+                .skip(1)
+                .take(3)
+                .map(|p| p.to_string())
+                .collect();
             let tail = queue.len().saturating_sub(4);
             let head_str = remaining.join(", ");
             if tail > 0 {
@@ -82,7 +88,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         let lines = vec![
             Line::from(vec![
                 Span::styled("█ ", Style::default().fg(swatch)),
-                Span::styled(truncate(&name, area.width.saturating_sub(2) as usize), name_style),
+                Span::styled(
+                    truncate(&name, area.width.saturating_sub(2) as usize),
+                    name_style,
+                ),
             ]),
             Line::from(Span::styled(
                 truncate(&pc_line, area.width as usize),

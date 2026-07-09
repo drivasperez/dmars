@@ -30,3 +30,11 @@ example name:
 # Build pMARS via the bundled script; any extra args pass through.
 pmars *args:
     ./scripts/build-pmars.sh {{args}}
+
+# Build the website (wasm-pack + static assets) into site/dist.
+build-site:
+    ./site/build.sh
+
+# Serve the website locally.
+serve-site: build-site
+    npx serv site/dist

@@ -213,7 +213,7 @@ pub fn run_trace<W: Write>(
     let mut breakpoint_triggered = false;
 
     // For delta tracking we keep a snapshot of the previous core and
-    // per-warrior last_result. `Vec<Cell>` is 12 bytes × core_size —
+    // per-warrior last_result. `Vec<Cell>` is 8 bytes × core_size —
     // on the curated 8000-cell benches that's 96KB; trace is
     // explicitly a slow path so the memcpy cost doesn't matter.
     let mut core_snap: Vec<Cell> = battle.core().cells().to_vec();
@@ -240,7 +240,10 @@ pub fn run_trace<W: Write>(
             // Diff this warrior's last_result.
             let lr_after = battle.warriors()[wid].last_result;
             let last_result_change = if lr_snap[wid] != lr_after {
-                let c = LastResultChange { before: lr_snap[wid], after: lr_after };
+                let c = LastResultChange {
+                    before: lr_snap[wid],
+                    after: lr_after,
+                };
                 lr_snap[wid] = lr_after;
                 Some(c)
             } else {
@@ -274,7 +277,10 @@ pub fn run_trace<W: Write>(
                 death_cycle[wid] = Some(cycle);
                 emit(
                     &mut out,
-                    &TraceEvent::Death { cycle, warrior: wid },
+                    &TraceEvent::Death {
+                        cycle,
+                        warrior: wid,
+                    },
                     cfg.format,
                 )?;
             }
@@ -282,7 +288,7 @@ pub fn run_trace<W: Write>(
             // Breakpoint: PC match fires AFTER the step that brought us
             // here, so the user sees the effect in the writes list.
             for bp in &cfg.break_on_pc {
-                let warrior_matches = bp.warrior.map_or(true, |w| w == wid);
+                let warrior_matches = bp.warrior.is_none_or(|w| w == wid);
                 if warrior_matches && bp.pc == pc {
                     emit(
                         &mut out,
@@ -346,7 +352,11 @@ pub fn run_trace<W: Write>(
     let survivors: Vec<usize> = (0..n_warriors)
         .filter(|i| battle.warriors()[*i].is_alive())
         .collect();
-    let winner = if survivors.len() == 1 { Some(survivors[0]) } else { None };
+    let winner = if survivors.len() == 1 {
+        Some(survivors[0])
+    } else {
+        None
+    };
     emit_summary(
         &mut out,
         &step_count,
@@ -407,14 +417,27 @@ fn emit<W: Write>(out: &mut W, ev: &TraceEvent, format: TraceFormat) -> io::Resu
 
 fn render_pretty<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
     match ev {
-        TraceEvent::Loaded { warrior, name, position, length, start_pc } => {
+        TraceEvent::Loaded {
+            warrior,
+            name,
+            position,
+            length,
+            start_pc,
+        } => {
             writeln!(
                 out,
                 "warrior {warrior}: {name} loaded at {position} (length {length}, start_pc {start_pc})"
             )
         }
         TraceEvent::Step {
-            cycle, warrior, pc, disasm, queue_depth, outcome, writes, last_result_change,
+            cycle,
+            warrior,
+            pc,
+            disasm,
+            queue_depth,
+            outcome,
+            writes,
+            last_result_change,
         } => {
             write!(
                 out,
@@ -427,7 +450,13 @@ fn render_pretty<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
                     if i > 0 {
                         write!(out, ", ")?;
                     }
-                    write!(out, "{}: {} → {}", w.addr, disassemble(w.before), disassemble(w.after))?;
+                    write!(
+                        out,
+                        "{}: {} → {}",
+                        w.addr,
+                        disassemble(w.before),
+                        disassemble(w.after)
+                    )?;
                 }
                 write!(out, "]")?;
             }
@@ -439,17 +468,32 @@ fn render_pretty<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
         TraceEvent::Death { cycle, warrior } => {
             writeln!(out, "  cycle {cycle:>5} W{warrior} DIED")
         }
-        TraceEvent::Breakpoint { cycle, warrior, pc, reason } => {
-            writeln!(out, "  cycle {cycle:>5} W{warrior} pc={pc} BREAKPOINT ({reason})")
+        TraceEvent::Breakpoint {
+            cycle,
+            warrior,
+            pc,
+            reason,
+        } => {
+            writeln!(
+                out,
+                "  cycle {cycle:>5} W{warrior} pc={pc} BREAKPOINT ({reason})"
+            )
         }
-        TraceEvent::RoundEnd { cycle, outcome, survivors } => {
+        TraceEvent::RoundEnd {
+            cycle,
+            outcome,
+            survivors,
+        } => {
             writeln!(
                 out,
                 "  round ended at cycle {cycle}: {outcome} (survivors={survivors:?})"
             )
         }
         TraceEvent::Summary {
-            per_warrior_steps, per_warrior_death_cycle, final_queues, winner,
+            per_warrior_steps,
+            per_warrior_death_cycle,
+            final_queues,
+            winner,
         } => {
             writeln!(out, "summary:")?;
             for (i, steps) in per_warrior_steps.iter().enumerate() {
@@ -474,7 +518,13 @@ fn render_pretty<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
 fn render_event_json<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
     let mut buf = String::new();
     match ev {
-        TraceEvent::Loaded { warrior, name, position, length, start_pc } => {
+        TraceEvent::Loaded {
+            warrior,
+            name,
+            position,
+            length,
+            start_pc,
+        } => {
             write!(
                 &mut buf,
                 r#"{{"type":"loaded","warrior":{warrior},"name":{},"position":{position},"length":{length},"start_pc":{start_pc}}}"#,
@@ -482,7 +532,14 @@ fn render_event_json<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
             ).unwrap();
         }
         TraceEvent::Step {
-            cycle, warrior, pc, disasm, queue_depth, outcome, writes, last_result_change,
+            cycle,
+            warrior,
+            pc,
+            disasm,
+            queue_depth,
+            outcome,
+            writes,
+            last_result_change,
         } => {
             write!(
                 &mut buf,
@@ -500,7 +557,8 @@ fn render_event_json<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
                     w.addr,
                     json_string(&disassemble(w.before)),
                     json_string(&disassemble(w.after)),
-                ).unwrap();
+                )
+                .unwrap();
             }
             buf.push(']');
             if let Some(lr) = last_result_change {
@@ -508,26 +566,41 @@ fn render_event_json<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
                     &mut buf,
                     r#","last_result":{{"before":{},"after":{}}}"#,
                     lr.before, lr.after
-                ).unwrap();
+                )
+                .unwrap();
             }
             buf.push('}');
         }
         TraceEvent::Death { cycle, warrior } => {
-            write!(&mut buf, r#"{{"type":"death","cycle":{cycle},"warrior":{warrior}}}"#).unwrap();
+            write!(
+                &mut buf,
+                r#"{{"type":"death","cycle":{cycle},"warrior":{warrior}}}"#
+            )
+            .unwrap();
         }
-        TraceEvent::Breakpoint { cycle, warrior, pc, reason } => {
+        TraceEvent::Breakpoint {
+            cycle,
+            warrior,
+            pc,
+            reason,
+        } => {
             write!(
                 &mut buf,
                 r#"{{"type":"breakpoint","cycle":{cycle},"warrior":{warrior},"pc":{pc},"reason":{}}}"#,
                 json_string(reason)
             ).unwrap();
         }
-        TraceEvent::RoundEnd { cycle, outcome, survivors } => {
+        TraceEvent::RoundEnd {
+            cycle,
+            outcome,
+            survivors,
+        } => {
             write!(
                 &mut buf,
                 r#"{{"type":"round_end","cycle":{cycle},"outcome":{},"survivors":["#,
                 json_string(outcome)
-            ).unwrap();
+            )
+            .unwrap();
             for (i, s) in survivors.iter().enumerate() {
                 if i > 0 {
                     buf.push(',');
@@ -538,7 +611,10 @@ fn render_event_json<W: Write>(out: &mut W, ev: &TraceEvent) -> io::Result<()> {
             buf.push('}');
         }
         TraceEvent::Summary {
-            per_warrior_steps, per_warrior_death_cycle, final_queues, winner,
+            per_warrior_steps,
+            per_warrior_death_cycle,
+            final_queues,
+            winner,
         } => {
             write!(&mut buf, r#"{{"type":"summary","per_warrior_steps":["#).unwrap();
             for (i, n) in per_warrior_steps.iter().enumerate() {
@@ -616,7 +692,12 @@ mod tests {
         for (i, (path, src)) in sources.iter().enumerate() {
             let listing = assemble(src).unwrap();
             battle
-                .load(Some(path.display().to_string()), &listing, (i as u32) * 100, 100)
+                .load(
+                    Some(path.display().to_string()),
+                    &listing,
+                    (i as u32) * 100,
+                    100,
+                )
                 .unwrap();
             loaded.push((path.clone(), listing));
         }
@@ -637,7 +718,10 @@ mod tests {
         // Must contain: loaded, step (died), death, round_end, summary.
         assert!(s.contains(r#""type":"loaded""#), "no loaded event: {s}");
         assert!(s.contains(r#""type":"step""#), "no step event: {s}");
-        assert!(s.contains(r#""outcome":"died""#), "step not marked died: {s}");
+        assert!(
+            s.contains(r#""outcome":"died""#),
+            "step not marked died: {s}"
+        );
         assert!(s.contains(r#""type":"death""#), "no death event: {s}");
         assert!(s.contains(r#""type":"round_end""#), "no round_end: {s}");
         assert!(s.contains(r#""type":"summary""#), "no summary: {s}");
@@ -658,14 +742,16 @@ mod tests {
         run_trace(battle, &sources, &cfg, 10, &mut out).unwrap();
         let s = String::from_utf8(out).unwrap();
         // Write recorded at addr=1, with some before/after.
-        assert!(s.contains(r#""writes":[{"addr":1,"before":"#), "no writes reported: {s}");
+        assert!(
+            s.contains(r#""writes":[{"addr":1,"before":"#),
+            "no writes reported: {s}"
+        );
     }
 
     #[test]
     fn focus_warrior_suppresses_other_step_events() {
         let src = "MOV.I $0, $1\nEND\n";
-        let (battle, sources) =
-            mk_battle(&[(PathBuf::from("a"), src), (PathBuf::from("b"), src)]);
+        let (battle, sources) = mk_battle(&[(PathBuf::from("a"), src), (PathBuf::from("b"), src)]);
         let mut out = Vec::<u8>::new();
         let cfg = TraceConfig {
             core_cells_dump: 0,
@@ -678,37 +764,53 @@ mod tests {
         let s = String::from_utf8(out).unwrap();
         // Step events for W0 present, none for W1.
         assert!(s.contains(r#""warrior":0"#), "W0 steps missing: {s}");
-        let w1_steps = s.matches(r#""type":"step","cycle":"#).filter(|_| false).count();
+        let w1_steps = s
+            .matches(r#""type":"step","cycle":"#)
+            .filter(|_| false)
+            .count();
         // Easier: count substrings that pair step + warrior:1.
-        let count_w1 = s.matches(r#""type":"step","cycle"#).filter(|_| true).count();
+        let count_w1 = s
+            .matches(r#""type":"step","cycle"#)
+            .filter(|_| true)
+            .count();
         assert!(count_w1 > 0, "expected step events: {s}");
-        assert!(!s.contains(r#""warrior":1,"pc"#), "W1 step events leaked: {s}");
+        assert!(
+            !s.contains(r#""warrior":1,"pc"#),
+            "W1 step events leaked: {s}"
+        );
         let _ = w1_steps; // silence unused
     }
 
     #[test]
     fn pc_breakpoint_halts_on_match() {
         // Imp runs forever. Breakpoint at PC=2 stops after a couple of steps.
-        let (battle, sources) =
-            mk_battle(&[(PathBuf::from("imp"), "MOV.I $0, $1\nEND\n")]);
+        let (battle, sources) = mk_battle(&[(PathBuf::from("imp"), "MOV.I $0, $1\nEND\n")]);
         let mut out = Vec::<u8>::new();
         let cfg = TraceConfig {
             core_cells_dump: 0,
             format: TraceFormat::Events,
-            break_on_pc: vec![PcBreakpoint { warrior: None, pc: 2 }],
+            break_on_pc: vec![PcBreakpoint {
+                warrior: None,
+                pc: 2,
+            }],
             ..TraceConfig::default()
         };
         run_trace(battle, &sources, &cfg, 1000, &mut out).unwrap();
         let s = String::from_utf8(out).unwrap();
-        assert!(s.contains(r#""type":"breakpoint""#), "breakpoint missing: {s}");
+        assert!(
+            s.contains(r#""type":"breakpoint""#),
+            "breakpoint missing: {s}"
+        );
         // Summary should still appear after breakpoint halt.
-        assert!(s.contains(r#""type":"summary""#), "no summary after break: {s}");
+        assert!(
+            s.contains(r#""type":"summary""#),
+            "no summary after break: {s}"
+        );
     }
 
     #[test]
     fn pretty_format_includes_disassembly() {
-        let (battle, sources) =
-            mk_battle(&[(PathBuf::from("imp"), "MOV.I $0, $1\nEND\n")]);
+        let (battle, sources) = mk_battle(&[(PathBuf::from("imp"), "MOV.I $0, $1\nEND\n")]);
         let mut out = Vec::<u8>::new();
         let cfg = TraceConfig {
             core_cells_dump: 0,

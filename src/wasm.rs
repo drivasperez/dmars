@@ -98,7 +98,11 @@ impl AssembledWarrior {
 /// address reduction and the `MAXLENGTH` predefined constant; pass 0
 /// to use the defaults (8000 / 100).
 #[wasm_bindgen(js_name = assembleWarrior)]
-pub fn assemble(source: &str, core_size: u32, max_length: u32) -> Result<AssembledWarrior, JsError> {
+pub fn assemble(
+    source: &str,
+    core_size: u32,
+    max_length: u32,
+) -> Result<AssembledWarrior, JsError> {
     let mut cfg = AsmConfig::default();
     if core_size > 0 {
         cfg.core_size = core_size as i64;
@@ -193,7 +197,7 @@ fn packed_cell(cell: Cell) -> [u32; 4] {
     let a_mode = cell.a_mode() as u32;
     let b_mode = cell.b_mode() as u32;
     let header = op | (modifier << 8) | (a_mode << 12) | (b_mode << 16);
-    [header, cell.a, cell.b, 0]
+    [header, cell.a(), cell.b(), 0]
 }
 
 fn asm_err_to_js(e: AssembleError) -> JsError {
@@ -227,10 +231,24 @@ impl Battle {
     #[wasm_bindgen(constructor)]
     pub fn new(core_size: u32, max_cycles: u32, max_processes: u32) -> Battle {
         let cs = if core_size == 0 { 8000 } else { core_size };
-        let mc = if max_cycles == 0 { 80000 } else { max_cycles as u64 };
-        let mp = if max_processes == 0 { 8000 } else { max_processes };
+        let mc = if max_cycles == 0 {
+            80000
+        } else {
+            max_cycles as u64
+        };
+        let mp = if max_processes == 0 {
+            8000
+        } else {
+            max_processes
+        };
+        let mut sim = SimBattle::new(cs as usize, mc, mp);
+        // The JS renderer attributes cell ownership from `lastWrites`,
+        // which reads the core's write log — off by default because
+        // headless paths don't want to pay for it.
+        sim.core_mut()
+            .set_write_logging(crate::sim::WriteLogging::Enabled);
         Battle {
-            sim: SimBattle::new(cs as usize, mc, mp),
+            sim,
             core_size: cs,
             max_cycles: mc,
             cycles_done: 0,
@@ -554,6 +572,9 @@ mod tests {
         assert_eq!(header & 0xff, crate::sim::cell::Op::Mov as u32);
         assert_eq!((header >> 8) & 0xf, crate::sim::cell::Modifier::I as u32);
         assert_eq!((header >> 12) & 0xf, crate::sim::cell::Mode::Direct as u32);
-        assert_eq!((header >> 16) & 0xf, crate::sim::cell::Mode::Immediate as u32);
+        assert_eq!(
+            (header >> 16) & 0xf,
+            crate::sim::cell::Mode::Immediate as u32
+        );
     }
 }

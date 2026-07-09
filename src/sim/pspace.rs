@@ -113,7 +113,8 @@ impl PSpaceStore {
 
     fn alloc_slot(&mut self) -> usize {
         let idx = self.slots.len();
-        self.slots.push(vec![0u32; self.pspace_size].into_boxed_slice());
+        self.slots
+            .push(vec![0u32; self.pspace_size].into_boxed_slice());
         idx
     }
 
@@ -227,8 +228,14 @@ mod tests {
         let mut lr_b = 0;
         PSpaceView::new(store.cells_mut(slot_a), &mut lr_a).write(3, 111);
         PSpaceView::new(store.cells_mut(slot_b), &mut lr_b).write(3, 222);
-        assert_eq!(PSpaceView::new(store.cells_mut(slot_a), &mut lr_a).read(3), 111);
-        assert_eq!(PSpaceView::new(store.cells_mut(slot_b), &mut lr_b).read(3), 222);
+        assert_eq!(
+            PSpaceView::new(store.cells_mut(slot_a), &mut lr_a).read(3),
+            111
+        );
+        assert_eq!(
+            PSpaceView::new(store.cells_mut(slot_b), &mut lr_b).read(3),
+            222
+        );
     }
 
     #[test]
@@ -243,7 +250,10 @@ mod tests {
         let mut lr_a = store.initial_last_result();
         let mut lr_b = store.initial_last_result();
         PSpaceView::new(store.cells_mut(slot_a), &mut lr_a).write(3, 777);
-        assert_eq!(PSpaceView::new(store.cells_mut(slot_b), &mut lr_b).read(3), 777);
+        assert_eq!(
+            PSpaceView::new(store.cells_mut(slot_b), &mut lr_b).read(3),
+            777
+        );
 
         // last_result is per-warrior — write via index 0 only touches
         // `a`'s register.

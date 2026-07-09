@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // End-to-end browser smoke test for the dmars site.
 //
-// Boots a static HTTP server on `site/`, opens the page in headless
-// chromium via playwright, and asserts that:
-//   * the wasm package loaded without console / page errors,
-//   * the canvas was sized by `fitCanvas`,
+// Serves the built site from `site/dist/` over HTTP, opens it in
+// headless chromium via playwright, and asserts that:
+//   * the landing page's auto-running demo battle advances cycles,
+//   * the {{VERSION}} placeholder was substituted,
+//   * the playground loads without console / page errors,
+//   * the playground canvas was sized by `fitCanvas`,
 //   * `Step ›` advances the cycle counter,
 //   * `Play ▶` runs many cycles per second.
 //
 // Usage:
-//   wasm-pack build --target web --out-dir site/pkg \
-//       --no-default-features --features wasm
+//   ./site/build.sh
 //   PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node site/smoke-test.mjs
 //
 // Run from the repo root.
@@ -22,7 +23,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.PORT || 8767);
-const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const SITE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(SITE_DIR, 'dist');
+
+if (!fs.existsSync(path.join(ROOT, 'index.html'))) {
+  console.error(`no built site at ${ROOT} — run ./site/build.sh first`);
+  process.exit(1);
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +38,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.wasm': 'application/wasm',
   '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
 
 const server = http.createServer((req, res) => {
@@ -66,7 +74,38 @@ try {
     if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
   });
 
-  await page.goto(`http://127.0.0.1:${PORT}`, { waitUntil: 'networkidle' });
+  // ---------- Landing page ----------
+  console.log('landing page:');
+  await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'networkidle' });
+
+  const body = await page.textContent('body');
+  if (body.includes('{{VERSION}}')) {
+    throw new Error('{{VERSION}} placeholder was not substituted');
+  }
+
+  await page.waitForFunction(
+    () => {
+      const s = document.getElementById('demo-status');
+      return s && /cycle [1-9]/.test(s.textContent);
+    },
+    { timeout: 5000 },
+  );
+  const status1 = await page.textContent('#demo-status');
+  await page.waitForTimeout(800);
+  const status2 = await page.textContent('#demo-status');
+  console.log('  demo status:', status1, '→', status2);
+  if (status1 === status2 && !/winner|tie|all dead/.test(status2)) {
+    throw new Error(`demo battle is not advancing: ${status2}`);
+  }
+
+  const landingShot = path.join(SITE_DIR, '..', 'docs', 'site-screenshot.png');
+  fs.mkdirSync(path.dirname(landingShot), { recursive: true });
+  await page.screenshot({ path: landingShot, fullPage: true });
+  console.log('  screenshot →', landingShot);
+
+  // ---------- Playground ----------
+  console.log('playground:');
+  await page.goto(`http://127.0.0.1:${PORT}/playground.html`, { waitUntil: 'networkidle' });
   await page.waitForFunction(
     () => {
       const c = document.getElementById('core-canvas');
@@ -99,10 +138,9 @@ try {
     throw new Error(`play only ran ${cycles} cycles in 0.8s — too slow`);
   }
 
-  const screenshotPath = path.join(ROOT, '..', 'docs', 'site-screenshot.png');
-  fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
-  await page.screenshot({ path: screenshotPath, fullPage: true });
-  console.log('  screenshot →', screenshotPath);
+  const playgroundShot = path.join(SITE_DIR, '..', 'docs', 'playground-screenshot.png');
+  await page.screenshot({ path: playgroundShot, fullPage: true });
+  console.log('  screenshot →', playgroundShot);
 
   if (errors.length) {
     console.error('PAGE ERRORS:');

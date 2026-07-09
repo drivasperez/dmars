@@ -31,7 +31,10 @@ pub const CURATED: &[&str] = &[
 
 pub fn curated_paths() -> Vec<PathBuf> {
     let wdir = repo_root().join("warriors");
-    CURATED.iter().map(|n| wdir.join(format!("{n}.red"))).collect()
+    CURATED
+        .iter()
+        .map(|n| wdir.join(format!("{n}.red")))
+        .collect()
 }
 
 pub fn curated_sources() -> Vec<(String, String)> {

@@ -175,9 +175,11 @@ fn emit_listing(
                 // pmars stores PIN as `pSpaceIDNumber` without modular
                 // wrap (asm.c:1488 comment "not an address, no wrap"),
                 // so evaluate raw rather than via eval_absolute.
-                let value = evaluator::evaluate(expr, symbols).map_err(|e| {
-                    EncodeError::Expression { expr: expr.clone(), source: e }
-                })?;
+                let value =
+                    evaluator::evaluate(expr, symbols).map_err(|e| EncodeError::Expression {
+                        expr: expr.clone(),
+                        source: e,
+                    })?;
                 listing.pin = Some(value);
             }
             ExpandedContent::LabelMarker => {
@@ -230,7 +232,9 @@ fn encode_instruction(
 
     let modifier = parsed
         .modifier
-        .unwrap_or_else(|| default_modifier(&parsed.opcode, parsed.a_mode, parsed.b_mode).to_string())
+        .unwrap_or_else(|| {
+            default_modifier(&parsed.opcode, parsed.a_mode, parsed.b_mode).to_string()
+        })
         .to_ascii_uppercase();
 
     Ok(Instruction {
@@ -469,13 +473,7 @@ fn default_modifier(opcode: &str, a_mode: char, b_mode: char) -> &'static str {
                 "F"
             }
         }
-        "SLT" | "LDP" | "STP" => {
-            if a_mode == '#' {
-                "AB"
-            } else {
-                "B"
-            }
-        }
+        "SLT" | "LDP" | "STP" if a_mode == '#' => "AB",
         // JMP, JMZ, JMN, DJN, SPL, and anything else default to B.
         _ => "B",
     }
@@ -486,11 +484,7 @@ fn default_modifier(opcode: &str, a_mode: char, b_mode: char) -> &'static str {
 /// defined-sign modulo.
 fn normalize(value: i64, core_size: i64) -> i64 {
     let v = value % core_size;
-    if v < 0 {
-        v + core_size
-    } else {
-        v
-    }
+    if v < 0 { v + core_size } else { v }
 }
 
 /// Denormalise for display: values in the upper half of core are shown as
@@ -531,7 +525,10 @@ fn eval_relative(
         expr: expr.to_string(),
         source: e,
     })?;
-    Ok(denormalize(normalize(raw, config.core_size), config.core_size))
+    Ok(denormalize(
+        normalize(raw, config.core_size),
+        config.core_size,
+    ))
 }
 
 fn eval_absolute(
@@ -571,7 +568,10 @@ mod tests {
     }
 
     fn icws88_cfg() -> Config {
-        Config { icws88: true, ..Config::default() }
+        Config {
+            icws88: true,
+            ..Config::default()
+        }
     }
 
     fn expect_icws88_error(source: &str, needle: &str) {
@@ -781,11 +781,7 @@ mod tests {
     fn icws88_accepts_end_with_entry_point() {
         // `END start` is the '88-approved way to set the entry point,
         // and must still work under -8.
-        let out = assemble_cfg(
-            "start mov 1, 2\njmp start\nend start\n",
-            icws88_cfg(),
-        )
-        .unwrap();
+        let out = assemble_cfg("start mov 1, 2\njmp start\nend start\n", icws88_cfg()).unwrap();
         assert_eq!(out.org, Some(OrgTarget::Numeric(0)));
     }
 }

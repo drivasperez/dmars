@@ -285,7 +285,11 @@ impl Battle {
             w.last_result = v;
             self.pspaces.set_last_result(i, v);
         }
-        RoundResult { outcome, cycles, survivors }
+        RoundResult {
+            outcome,
+            cycles,
+            survivors,
+        }
     }
 }
 
@@ -335,6 +339,18 @@ mod tests {
         let r = battle.run();
         assert_eq!(r.outcome, Outcome::AllDead);
         assert_eq!(r.cycles, 1);
+    }
+
+    /// Regression: a headless round must not accumulate write-log
+    /// entries — logging is opt-in for interactive observers, and an
+    /// always-on log grew unbounded over a round (~12% of round time).
+    #[test]
+    fn headless_run_leaves_write_log_empty() {
+        let imp = assemble("MOV.I $0, $1\nEND\n").unwrap();
+        let mut battle = Battle::new(8000, 1000, 8);
+        battle.load(None, &imp, 0, 100).unwrap();
+        let _ = battle.run();
+        assert!(battle.core().write_log().is_empty());
     }
 
     #[test]
@@ -419,7 +435,7 @@ mod tests {
         // Run one pass: W0 executes STP (writes 99 into shared cell 3),
         // W1 executes LDP which reads that cell 3 into core[101].b.
         let _ = battle.run();
-        assert_eq!(battle.core().get(101).b, 99);
+        assert_eq!(battle.core().get(101).b(), 99);
     }
 
     #[test]
@@ -433,6 +449,6 @@ mod tests {
         assert!(!battle.pspaces().shares_pspace(0, 1));
         let _ = battle.run();
         // Reader saw 0 from its own uninitialised cell 4, not 77 from the writer.
-        assert_eq!(battle.core().get(101).b, 0);
+        assert_eq!(battle.core().get(101).b(), 0);
     }
 }

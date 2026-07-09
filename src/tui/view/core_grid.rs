@@ -62,7 +62,12 @@ impl GridLayout {
         let char_rows = needed_char_rows.min(area.height);
         let truncated = needed_char_rows > area.height;
         let y_offset = (area.height - char_rows) / 2;
-        Self { cols, char_rows, y_offset, truncated }
+        Self {
+            cols,
+            char_rows,
+            y_offset,
+            truncated,
+        }
     }
 
     /// Number of cells actually visible under this layout.
@@ -154,12 +159,22 @@ impl Widget for CoreGrid<'_> {
                 let top_addr = (cy as usize * 2) * layout.cols as usize + cx as usize;
                 let bot_addr = top_addr + layout.cols as usize;
                 let mut fg = overlay_color(
-                    overlay, top_addr, owners, last_touched, now,
-                    &exec_pcs[..exec_n], &queue_density,
+                    overlay,
+                    top_addr,
+                    owners,
+                    last_touched,
+                    now,
+                    &exec_pcs[..exec_n],
+                    &queue_density,
                 );
                 let mut bg = overlay_color(
-                    overlay, bot_addr, owners, last_touched, now,
-                    &exec_pcs[..exec_n], &queue_density,
+                    overlay,
+                    bot_addr,
+                    owners,
+                    last_touched,
+                    now,
+                    &exec_pcs[..exec_n],
+                    &queue_density,
                 );
 
                 // The `▀` half-block renders fg as the top pixel,
@@ -210,7 +225,11 @@ fn overlay_color(
     match overlay {
         Overlay::Owner => {
             let owner = owners[addr];
-            let wid = if owner == NO_OWNER { None } else { Some(owner as usize) };
+            let wid = if owner == NO_OWNER {
+                None
+            } else {
+                Some(owner as usize)
+            };
             cell_color(wid, age)
         }
         Overlay::Heat => {
@@ -232,7 +251,11 @@ fn overlay_color(
                 // Fall back to a dim owner tint so the grid isn't
                 // featureless when nothing's queued.
                 let owner = owners[addr];
-                let wid = if owner == NO_OWNER { None } else { Some(owner as usize) };
+                let wid = if owner == NO_OWNER {
+                    None
+                } else {
+                    Some(owner as usize)
+                };
                 return cell_color(wid, Age::Dead);
             }
             let k = ((d as f32).min(8.0) / 8.0).clamp(0.2, 1.0);
