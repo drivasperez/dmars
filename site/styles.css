@@ -216,6 +216,16 @@ body {
 .editor-meta {
   color: var(--dim);
 }
+.corpus-select {
+  background: var(--code-bg);
+  color: var(--dim);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: 1px 4px;
+  font-family: inherit;
+  font-size: inherit;
+  max-width: 22ch;
+}
 .warrior-dot {
   width: 9px;
   height: 9px;

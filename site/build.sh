@@ -37,4 +37,12 @@ cp "$REPO_ROOT/site/pkg/dmars.js" \
     "$OUTPUT_DIR/pkg/"
 cp -r "$REPO_ROOT/site/public/"* "$OUTPUT_DIR/"
 
+# The playground offers the full hill corpus as per-editor presets:
+# individual .red files fetched on demand, plus a generated name/author
+# index. Node is a safe dependency — the deploy already runs wrangler.
+mkdir -p "$OUTPUT_DIR/corpus"
+cp "$REPO_ROOT/warriors/corpus/n1LS/"*.red "$OUTPUT_DIR/corpus/"
+node "$REPO_ROOT/site/gen-corpus-index.mjs" \
+    "$REPO_ROOT/warriors/corpus/n1LS" "$OUTPUT_DIR/corpus/index.json"
+
 echo "Built site v$VERSION -> $OUTPUT_DIR"

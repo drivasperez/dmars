@@ -106,8 +106,55 @@ function applyPreset(key) {
 
 presetSelect.addEventListener('change', () => {
   applyPreset(presetSelect.value);
+  corpusSelects.forEach((sel) => (sel.value = ''));
   buildBattle();
 });
+
+// ---------- Corpus presets ------------------------------------------------------
+
+// The build step drops the full hill corpus into corpus/ next to an
+// index of names and authors; each editor gets a picker. When the
+// site is served without a build (raw dev tree) the fetch fails and
+// the pickers just stay empty.
+const corpusSelects = [$('corpus-0'), $('corpus-1')];
+
+async function initCorpus() {
+  let index;
+  try {
+    const res = await fetch('corpus/index.json');
+    if (!res.ok) return;
+    index = await res.json();
+  } catch {
+    return;
+  }
+  for (const sel of corpusSelects) {
+    for (const w of index) {
+      const opt = document.createElement('option');
+      opt.value = w.file;
+      opt.textContent = w.author ? `${w.name} — ${w.author}` : w.name;
+      sel.appendChild(opt);
+    }
+  }
+}
+
+corpusSelects.forEach((sel, i) => {
+  sel.addEventListener('change', async () => {
+    if (!sel.value) return;
+    try {
+      const res = await fetch(`corpus/${sel.value}`);
+      if (!res.ok) throw new Error(`fetch failed: ${res.status}`);
+      editors[i].value = await res.text();
+    } catch (e) {
+      diags[i].textContent = String(e.message || e);
+      diags[i].className = 'diag error';
+      return;
+    }
+    diagnosePreview(i);
+    buildBattle();
+  });
+});
+
+initCorpus();
 
 editors.forEach((textarea, i) => {
   textarea.addEventListener('input', () => {
