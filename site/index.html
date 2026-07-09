@@ -258,6 +258,26 @@
     </div>
 
     <div class="section">
+      <h2>PERFORMANCE</h2>
+      <p>
+        dmars matches pMARS cycle-for-cycle — the test suite diffs battle outcomes against a
+        vendored pMARS oracle — and matches it clock-for-clock on a single core. Where it pulls
+        ahead is tournaments: rounds that never read P-space are provably independent, so
+        <code>dmars run</code> spreads them across every core (warriors using
+        <code>LDP</code>/<code>STP</code> automatically run serially, preserving pMARS semantics).
+      </p>
+      <pre><code>500 rounds, Aeka vs Flash Paper — Apple M3 Pro
+identical tallies both ways: 7 11 482
+
+pmars -b -f -r 500 aeka.red flashpaper.red    0.77 s
+dmars run -f -r 500 aeka.red flashpaper.red   0.10 s  (7.5×)</code></pre>
+      <p class="dim">
+        pMARS 0.9.4 compiled <code>-O3</code>; dmars single-threaded (<code>-j 1</code>) runs the
+        same 500 rounds in 0.78 s.
+      </p>
+    </div>
+
+    <div class="section">
       <h2>INSTALL</h2>
 
       <p>Shell installer (macOS and Linux):</p>
