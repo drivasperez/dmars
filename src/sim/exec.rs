@@ -185,6 +185,24 @@ fn sub_mod(a: u32, b: u32, cs: u32) -> u32 {
 /// size, which makes `fold()` a no-op and preserves the unrestricted
 /// addressing model. Smaller values restrict operand addresses to a
 /// `±limit/2` window around `pc` (sim.c:221).
+/// Packed `Cell::modes` values for the two dominant mode pairs — the
+/// keys of `step`'s operand fast path.
+const MODES_DIRECT_DIRECT: u8 = ((Mode::Direct as u8) << 4) | (Mode::Direct as u8);
+const MODES_IMM_DIRECT: u8 = ((Mode::Immediate as u8) << 4) | (Mode::Direct as u8);
+
+/// Direct-mode operand: resolve `pc + value` and capture the cell's
+/// fields. The `$` arm of `eval_operand`, extracted for the fast path.
+#[inline(always)]
+fn direct_operand(core: &Core, pc: u32, value: u32, cs: u32, limit: u32) -> Operand {
+    let addr = fold(pc, value, cs, limit);
+    let cell = core.get(addr);
+    Operand {
+        addr,
+        a_field: cell.a,
+        b_field: cell.b,
+    }
+}
+
 pub fn step(
     core: &mut Core,
     warrior: &mut Warrior,
@@ -194,8 +212,34 @@ pub fn step(
 ) -> StepOutcome {
     let cs = core.size() as u32;
     let ir = core.get(pc);
-    let a_op = eval_operand(core, pc, ir.a_mode(), ir.a, ir.a, ir.b, limit);
-    let b_op = eval_operand(core, pc, ir.b_mode(), ir.b, ir.a, ir.b, limit);
+    // Operand fast path: dispatch once on the packed modes byte for
+    // the two pairs that dominate executed instructions — `$,$`
+    // (which the initial-core `DAT.F $0, $0` fill also hits, so every
+    // bombed or empty cell executes through it) and `#,$`. Both are
+    // side-effect-free, so skipping the generic per-mode dispatch is
+    // purely a code-shape win: one compare instead of two dependent
+    // 8-way matches.
+    let (a_op, b_op) = match ir.modes {
+        MODES_DIRECT_DIRECT => (
+            direct_operand(core, pc, ir.a, cs, limit),
+            direct_operand(core, pc, ir.b, cs, limit),
+        ),
+        MODES_IMM_DIRECT => (
+            Operand {
+                addr: pc,
+                a_field: ir.a,
+                b_field: ir.b,
+            },
+            direct_operand(core, pc, ir.b, cs, limit),
+        ),
+        _ => {
+            // A-operand first: its pre/post side effects must land
+            // before the B-operand reads the core.
+            let a = eval_operand(core, pc, ir.a_mode(), ir.a, ir.a, ir.b, limit);
+            let b = eval_operand(core, pc, ir.b_mode(), ir.b, ir.a, ir.b, limit);
+            (a, b)
+        }
+    };
 
     let op = ir.op();
     let modifier = ir.modifier();
