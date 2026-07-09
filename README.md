@@ -46,6 +46,7 @@ dmars assemble -o warrior.rc warrior.red   # write the load file to a path inste
 dmars assemble -8 warrior.red         # enforce ICWS'88 restrictions (pMARS -8)
 dmars run a.red b.red                 # run warriors against each other in the simulator
 dmars run -f -r 100 a.red b.red       # fight 100 seeded rounds and report the score
+dmars watch a.red b.red               # visualise a battle in an interactive terminal UI
 dmars --help                          # full options
 ```
 

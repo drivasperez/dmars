@@ -123,8 +123,7 @@ fn render_source(
     let top = match current_line {
         Some(n) => {
             let center = body_h / 2;
-            n.saturating_sub(center)
-                .min(total.saturating_sub(body_h).max(0))
+            n.saturating_sub(center).min(total.saturating_sub(body_h))
         }
         None => 0,
     };

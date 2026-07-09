@@ -578,10 +578,9 @@ impl App {
                 .instructions
                 .get(offset)
                 .and_then(|i| i.source_line)
+                && let Some(slot) = self.last_source_line.get_mut(wid)
             {
-                if let Some(slot) = self.last_source_line.get_mut(wid) {
-                    *slot = Some(line);
-                }
+                *slot = Some(line);
             }
         }
     }

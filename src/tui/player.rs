@@ -352,7 +352,7 @@ impl Player {
             }
             self.step_one();
             advanced += 1;
-            if self.current_tick % self.snapshot_interval == 0
+            if self.current_tick.is_multiple_of(self.snapshot_interval)
                 && self
                     .recording
                     .latest_tick()
@@ -578,10 +578,10 @@ impl Player {
                 let mut pc_hits: Vec<(u8, u32)> = Vec::new();
                 if !self.pc_breakpoints.is_empty() {
                     for w in self.battle.warriors() {
-                        if let Some(next_pc) = w.peek_head_pc() {
-                            if self.pc_breakpoints.contains(&next_pc) {
-                                pc_hits.push((w.id as u8, next_pc));
-                            }
+                        if let Some(next_pc) = w.peek_head_pc()
+                            && self.pc_breakpoints.contains(&next_pc)
+                        {
+                            pc_hits.push((w.id as u8, next_pc));
                         }
                     }
                 }

@@ -130,19 +130,19 @@ fn source_ref_for(app: &App, addr: u32) -> String {
     let core_size = battle.core().size() as u64;
     for (wid, w) in battle.warriors().iter().enumerate() {
         let offset = ((addr as u64 + core_size - w.position as u64) % core_size) as usize;
-        if offset < w.length as usize {
-            if let Some(src) = app.sources().get(wid) {
-                let line = src
-                    .listing
-                    .instructions
-                    .get(offset)
-                    .and_then(|i| i.source_line);
-                let name = w.name.clone().unwrap_or_else(|| format!("W{wid}"));
-                return match line {
-                    Some(n) => format!("{name}:{n}"),
-                    None => format!("{name}:? (no mapping)"),
-                };
-            }
+        if offset < w.length as usize
+            && let Some(src) = app.sources().get(wid)
+        {
+            let line = src
+                .listing
+                .instructions
+                .get(offset)
+                .and_then(|i| i.source_line);
+            let name = w.name.clone().unwrap_or_else(|| format!("W{wid}"));
+            return match line {
+                Some(n) => format!("{name}:{n}"),
+                None => format!("{name}:? (no mapping)"),
+            };
         }
     }
     "—".into()

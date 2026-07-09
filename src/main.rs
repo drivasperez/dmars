@@ -42,8 +42,8 @@ enum Command {
     Assemble(AssembleArgs),
     /// Run one or more warriors in the simulator.
     Run(RunArgs),
-    /// Visualise a battle in a ratatui-based TUI (built with
-    /// `--features tui`).
+    /// Visualise a battle in an interactive terminal UI: play, pause,
+    /// scrub the timeline, and inspect cells.
     #[cfg(feature = "tui")]
     Watch(RunArgs),
 }
