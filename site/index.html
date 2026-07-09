@@ -172,6 +172,18 @@
         padding: 0;
       }
 
+      .hello-robot {
+        display: grid;
+        place-items: center;
+      }
+      .hello-robot pre {
+        background: none;
+        border: none;
+        padding: 0px;
+        line-height: 1.2;
+        overflow: hidden;
+      }
+
       .dim {
         color: var(--dim);
       }
@@ -252,8 +264,9 @@
       <canvas id="demo-core" aria-label="Live Core War battle: Imp vs Dwarf"></canvas>
       <p id="demo-status">loading wasm…</p>
       <p class="dim">
-        Imp vs Dwarf, A. K. Dewdney's originals — 8000-cell core, live in your browser.
-        <a href="playground.html">Open the playground</a> to edit the warriors.
+        Classic warriors from the 1990s hills battling in an 8000-cell core, live in your
+        browser — a new matchup each round.
+        <a href="playground.html">Open the playground</a> to write your own.
       </p>
     </div>
 
@@ -317,6 +330,28 @@ dmars run -f -r 500 aeka.red flashpaper.red   0.10 s  (7.5×)</code></pre>
           positioning — all following pMARS conventions
         </dd>
       </dl>
+    </div>
+
+    <div class="hello-robot">
+      <pre>
+┌──────────────────────────┐
+│░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│░░░░░░░░░░░░Hello░░robot░░│
+│░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│░░░░░░░░░░░░░░░┌┐░░┌┐░░░░░│
+│░░┌┐░░░░░░░░░░░└┘░░└┘░░░░░│
+│░░││░░░░░░░░░░░░░░░░░░░░░░│
+│░░└┘░░░░░░░░░░░░░░░░░░░░░░│
+│░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│░░░░░░░░░┌─────────────┐░░│
+│░░░░░░░░░│▚▚▚▚▚▚▚▚▚▚▚▚▚│░░│
+│░░░░░░░░░└─────────────┘░░│
+│░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│░░░░░░░░░░░░░░░░░░░░░░░░░░│
+└──────────────────────────┘
+      </pre>
     </div>
 
     <hr />

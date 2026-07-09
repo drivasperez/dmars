@@ -24,7 +24,10 @@ Then open <http://localhost:8080> for the landing page, or
 
 * `index.html`     — landing page (man-page style). `{{VERSION}}` is
                      substituted from `Cargo.toml` by `build.sh`.
-* `demo.js`        — the landing page's auto-running Imp vs Dwarf demo.
+* `demo.js`        — the landing page's auto-running battle demo.
+* `demo-warriors.js` — classic hill warriors (embedded verbatim from
+                     `warriors/corpus/n1LS/`) that the demo cycles
+                     through, one matchup per round.
 * `playground.html` — playground page skeleton + control surfaces.
 * `styles.css`     — playground theming. CSS-only, no framework.
 * `main.js`        — wires the wasm exports (`Battle`, `assembleWarrior`)

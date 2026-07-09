@@ -29,6 +29,7 @@ cp "$REPO_ROOT/site/playground.html" \
     "$REPO_ROOT/site/styles.css" \
     "$REPO_ROOT/site/main.js" \
     "$REPO_ROOT/site/demo.js" \
+    "$REPO_ROOT/site/demo-warriors.js" \
     "$REPO_ROOT/site/warriors.js" \
     "$OUTPUT_DIR/"
 cp "$REPO_ROOT/site/pkg/dmars.js" \

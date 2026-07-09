@@ -1,13 +1,14 @@
 /**
- * Landing-page demo: an auto-running Imp vs Dwarf battle rendered
- * into #demo-core. A trimmed-down cousin of the playground renderer
- * in main.js — no editors, no controls, restarts itself when a round
- * ends. Colours come from CSS custom properties so the core matches
- * the page in both light and dark themes.
+ * Landing-page demo: auto-running battles between classic hill
+ * warriors, rendered into #demo-core. A trimmed-down cousin of the
+ * playground renderer in main.js — no editors, no controls; when a
+ * round ends it moves on to the next matchup. Colours come from CSS
+ * custom properties so the core matches the page in both light and
+ * dark themes.
  */
 
 import init, { Battle } from './pkg/dmars.js';
-import { IMP, DWARF } from './warriors.js';
+import { MATCHUPS } from './demo-warriors.js';
 
 const CORE_SIZE = 8000;
 const MAX_CYCLES = 80000;
@@ -26,6 +27,10 @@ let battle = null;
 let owner = null;
 /** @type {Uint16Array | null} age in steps since last write per cell */
 let age = null;
+// Start at a random matchup so repeat visitors don't always see the
+// same opener, then cycle in order.
+let matchupIdx = Math.floor(Math.random() * MATCHUPS.length);
+let matchup = MATCHUPS[matchupIdx];
 let cellCols = 0;
 let cellRows = 0;
 let cellSize = 4;
@@ -71,13 +76,13 @@ function buildBattle() {
   owner = new Uint8Array(CORE_SIZE).fill(0xff);
   age = new Uint16Array(CORE_SIZE);
 
-  // Imp at 0, Dwarf somewhere random but at least MIN_DISTANCE away
-  // (in both directions around the circle) so each round looks a
-  // little different.
-  const dwarfPos =
-    MIN_DISTANCE + Math.floor(Math.random() * (CORE_SIZE - 2 * MIN_DISTANCE));
-  battle.loadSource(IMP, 0, 'Imp');
-  battle.loadSource(DWARF, dwarfPos >>> 0, 'Dwarf');
+  // First warrior at 0, the second somewhere random but at least
+  // MIN_DISTANCE away (in both directions around the circle) so each
+  // round looks a little different.
+  matchup = MATCHUPS[matchupIdx % MATCHUPS.length];
+  const bPos = MIN_DISTANCE + Math.floor(Math.random() * (CORE_SIZE - 2 * MIN_DISTANCE));
+  battle.loadSource(matchup.a.src, 0, matchup.a.name);
+  battle.loadSource(matchup.b.src, bPos >>> 0, matchup.b.name);
 
   for (let wid = 0; wid < battle.warriorCount; wid++) {
     const bounds = battle.warriorBounds(wid);
@@ -109,6 +114,7 @@ function loop() {
   updateStatus();
   if (battle.finished) {
     setTimeout(() => {
+      matchupIdx++;
       buildBattle();
       drawAll();
       requestAnimationFrame(loop);
@@ -127,11 +133,11 @@ function updateStatus() {
       txt = `winner: ${battle.warriorName(wid) || `warrior ${wid}`}`;
     } else if (code === 2) txt = 'tie';
     else if (code === 3) txt = 'all dead';
-    status.textContent = `cycle ${battle.cyclesDone.toLocaleString()} — ${txt}${
-      reducedMotion ? '' : ' — restarting…'
+    status.textContent = `${matchup.label} — cycle ${battle.cyclesDone.toLocaleString()} — ${txt}${
+      reducedMotion ? '' : ' — next matchup…'
     }`;
   } else {
-    status.textContent = `cycle ${battle.cyclesDone.toLocaleString()} / ${MAX_CYCLES.toLocaleString()}`;
+    status.textContent = `${matchup.label} — cycle ${battle.cyclesDone.toLocaleString()} / ${MAX_CYCLES.toLocaleString()}`;
   }
 }
 
