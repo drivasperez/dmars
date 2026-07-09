@@ -95,11 +95,11 @@ impl Widget for CoreGrid<'_> {
         let mut exec_pcs: [(u32, u8); 8] = [(u32::MAX, NO_OWNER); 8];
         let mut exec_n = 0;
         for (wid, w) in battle.warriors().iter().enumerate() {
-            if let Some(pc) = w.peek_head_pc() {
-                if exec_n < exec_pcs.len() {
-                    exec_pcs[exec_n] = (pc, wid as u8);
-                    exec_n += 1;
-                }
+            if let Some(pc) = w.peek_head_pc()
+                && exec_n < exec_pcs.len()
+            {
+                exec_pcs[exec_n] = (pc, wid as u8);
+                exec_n += 1;
             }
         }
 

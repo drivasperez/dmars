@@ -24,10 +24,10 @@ jobs:
         uses: taiki-e/install-action@nextest
 
       - name: Build
-        run: cargo build
+        run: cargo build --features tui
 
       - name: Test
-        run: cargo nextest run
+        run: cargo nextest run --features tui
 
   clippy:
     runs-on: ubuntu-latest
@@ -43,7 +43,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        # --features tui matches what cargo-dist releases ship.
+        run: cargo clippy --features tui -- -D warnings
 
   fmt:
     runs-on: ubuntu-latest

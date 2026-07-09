@@ -6,6 +6,8 @@
 //! future `:`-command-palette input would dispatch too.
 //!
 //! Keymap (vim-ish, per project plan):
+//!
+//! ```text
 //!   q / Esc           Quit (or cancel goto)
 //!   Ctrl-C            Quit
 //!   Space / p         Toggle play
@@ -18,6 +20,7 @@
 //!   r                 Restart round
 //!   L / H             Jump forward / backward 10% of timeline
 //!   g                 Begin goto-cycle prompt (then digits + Enter)
+//! ```
 //!
 //! Goto-cycle mode is a small modal state on `App`. While active,
 //! digit keys append to a buffer, Enter commits, Esc cancels; other
