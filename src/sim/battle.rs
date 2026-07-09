@@ -435,7 +435,7 @@ mod tests {
         // Run one pass: W0 executes STP (writes 99 into shared cell 3),
         // W1 executes LDP which reads that cell 3 into core[101].b.
         let _ = battle.run();
-        assert_eq!(battle.core().get(101).b, 99);
+        assert_eq!(battle.core().get(101).b(), 99);
     }
 
     #[test]
@@ -449,6 +449,6 @@ mod tests {
         assert!(!battle.pspaces().shares_pspace(0, 1));
         let _ = battle.run();
         // Reader saw 0 from its own uninitialised cell 4, not 77 from the writer.
-        assert_eq!(battle.core().get(101).b, 0);
+        assert_eq!(battle.core().get(101).b(), 0);
     }
 }

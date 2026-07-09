@@ -42,8 +42,8 @@ pub fn checksum_warriors(
             checksum = checksum.wrapping_add(bump(opcode_byte, &mut shuffle));
             checksum = checksum.wrapping_add(bump(pmars_mode_byte(cell.a_mode()), &mut shuffle));
             checksum = checksum.wrapping_add(bump(pmars_mode_byte(cell.b_mode()), &mut shuffle));
-            checksum = checksum.wrapping_add(bump(cell.a as i32, &mut shuffle));
-            checksum = checksum.wrapping_add(bump(cell.b as i32, &mut shuffle));
+            checksum = checksum.wrapping_add(bump(cell.a() as i32, &mut shuffle));
+            checksum = checksum.wrapping_add(bump(cell.b() as i32, &mut shuffle));
         }
     }
     Ok(checksum)

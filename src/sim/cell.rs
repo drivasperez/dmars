@@ -1,10 +1,27 @@
 //! Packed core-memory cell + the enums (Op, Modifier, Mode) that name its
-//! fields. One cell is 12 bytes — `op` and `modes` packed into two `u8`s,
-//! followed by two `u32` operand values pre-reduced into `[0, core_size)`.
+//! fields. One cell is a single bit-packed `u64`:
 //!
-//! The byte layout is deliberately not pinned (`#[repr(Rust)]`): we don't
-//! mmap, FFI, or transmute. We do rely on `(op, modes)` packing for fast
-//! dispatch; the bit shape of those two bytes *is* part of the contract.
+//! ```text
+//!   63       56 55       48 47              24 23               0
+//!   ┌──────────┬───────────┬──────────────────┬──────────────────┐
+//!   │ op ‖ mod │ am ‖ bm   │ a-field (24 bit) │ b-field (24 bit) │
+//!   └──────────┴───────────┴──────────────────┴──────────────────┘
+//!    (op<<3)|m  (am<<4)|bm
+//! ```
+//!
+//! The operand fields are pre-reduced into `[0, core_size)`, which is
+//! what lets 24 bits suffice: core sizes up to [`MAX_CORE_SIZE`]
+//! (16.7M cells — past any pmars deployment) are representable. One
+//! 8-byte cell instead of the previous 12-byte struct means eight
+//! cells per 64-byte cache line with no cell ever straddling a line,
+//! whole-cell copies and `.I` compares are single u64 ops, and the
+//! core's footprint drops by a third — all for a few shifts and masks
+//! on field access, which the latency-bound interpreter has cycles to
+//! spare for.
+//!
+//! Placing the `(op << 3) | modifier` dispatch byte at the top makes
+//! its extraction a single shift; the top five bits alone are the
+//! opcode.
 
 use crate::asm::listing::Instruction;
 
@@ -127,8 +144,8 @@ impl Field {
     #[inline]
     pub fn set_in_cell(self, cell: &mut Cell, value: u32) {
         match self {
-            Field::A => cell.a = value,
-            Field::B => cell.b = value,
+            Field::A => cell.set_a(value),
+            Field::B => cell.set_b(value),
         }
     }
 }
@@ -171,19 +188,23 @@ impl Mode {
     }
 }
 
-/// A core memory cell. 12 bytes; `Copy` so `core[a] = core[b]` is a single
-/// memcpy and so the `MOV.I` hot path stays branch-free.
+/// Largest supported core: operand fields are stored in 24 bits, so
+/// any `core_size <= 1 << 24` round-trips exactly. pmars's biggest
+/// documented experiments (8M cells) fit comfortably.
+pub const MAX_CORE_SIZE: u64 = 1 << 24;
+
+const FIELD_BITS: u32 = 24;
+const FIELD_MASK: u64 = (1 << FIELD_BITS) - 1;
+const B_SHIFT: u32 = 0;
+const A_SHIFT: u32 = FIELD_BITS;
+const MODES_SHIFT: u32 = 2 * FIELD_BITS;
+const DISPATCH_SHIFT: u32 = 2 * FIELD_BITS + 8;
+
+/// A core memory cell, bit-packed into one `u64` (layout in the
+/// module docs). `Copy` so `core[a] = core[b]` — and MOV.I itself —
+/// is a single 8-byte move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cell {
-    /// `(op << 3) | modifier` — packed for the dispatch table.
-    pub op: u8,
-    /// `(a_mode << 4) | b_mode` — both modes in one byte.
-    pub modes: u8,
-    /// A-field, pre-reduced into `[0, core_size)`.
-    pub a: u32,
-    /// B-field, pre-reduced into `[0, core_size)`.
-    pub b: u32,
-}
+pub struct Cell(u64);
 
 impl Cell {
     pub const fn pack(
@@ -194,12 +215,13 @@ impl Cell {
         a: u32,
         b: u32,
     ) -> Self {
-        Self {
-            op: ((op as u8) << 3) | (modifier as u8),
-            modes: ((a_mode as u8) << 4) | (b_mode as u8),
-            a,
-            b,
-        }
+        debug_assert!(a as u64 <= FIELD_MASK && b as u64 <= FIELD_MASK);
+        Self(
+            ((((op as u8) << 3) | (modifier as u8)) as u64) << DISPATCH_SHIFT
+                | ((((a_mode as u8) << 4) | (b_mode as u8)) as u64) << MODES_SHIFT
+                | (a as u64) << A_SHIFT
+                | (b as u64) << B_SHIFT,
+        )
     }
 
     /// Initial-core fill: `DAT.F $0, $0` — both modes are DIRECT, matching
@@ -207,21 +229,53 @@ impl Cell {
     /// = DIRECT`). Notably *not* `#0, #0`: warriors that compare against
     /// uninitialised cells with CMP.I distinguish on mode (e.g. validate's
     /// "core initialization" probe at `cmp start-1, t26`).
-    pub const INITIAL: Self = Self {
-        op: ((Op::Dat as u8) << 3) | (Modifier::F as u8),
-        modes: ((Mode::Direct as u8) << 4) | (Mode::Direct as u8),
-        a: 0,
-        b: 0,
-    };
+    pub const INITIAL: Self = Self::pack(Op::Dat, Modifier::F, Mode::Direct, Mode::Direct, 0, 0);
+
+    /// A-field, pre-reduced into `[0, core_size)`.
+    #[inline]
+    pub fn a(self) -> u32 {
+        ((self.0 >> A_SHIFT) & FIELD_MASK) as u32
+    }
+
+    /// B-field, pre-reduced into `[0, core_size)`.
+    #[inline]
+    pub fn b(self) -> u32 {
+        ((self.0 >> B_SHIFT) & FIELD_MASK) as u32
+    }
+
+    #[inline]
+    pub fn set_a(&mut self, value: u32) {
+        debug_assert!(value as u64 <= FIELD_MASK);
+        self.0 = (self.0 & !(FIELD_MASK << A_SHIFT)) | ((value as u64) << A_SHIFT);
+    }
+
+    #[inline]
+    pub fn set_b(&mut self, value: u32) {
+        debug_assert!(value as u64 <= FIELD_MASK);
+        self.0 = (self.0 & !(FIELD_MASK << B_SHIFT)) | ((value as u64) << B_SHIFT);
+    }
+
+    /// This cell's opcode/modifier/modes with both operand fields
+    /// replaced — the shape MOV.I wants: op and modes from the
+    /// source cell's current state, fields from the captured operand.
+    #[inline]
+    pub fn with_fields(self, a: u32, b: u32) -> Self {
+        debug_assert!(a as u64 <= FIELD_MASK && b as u64 <= FIELD_MASK);
+        Self(
+            (self.0 & !((FIELD_MASK << A_SHIFT) | (FIELD_MASK << B_SHIFT)))
+                | ((a as u64) << A_SHIFT)
+                | ((b as u64) << B_SHIFT),
+        )
+    }
 
     /// Decoded opcode. Explicit match per variant: with all 19 valid
     /// codes enumerated and `_ => unreachable!()` for the rest, LLVM
     /// elides the bounds check that an array lookup would carry. Only
-    /// reachable through `Cell::pack`; direct field mutation that
-    /// stores an out-of-range encoding is a contract violation.
+    /// reachable through `Cell::pack`, which cannot store an
+    /// out-of-range encoding.
     #[inline]
     pub fn op(self) -> Op {
-        match self.op >> 3 {
+        match (self.0 >> (DISPATCH_SHIFT + 3)) as u8 {
             0 => Op::Mov,
             1 => Op::Add,
             2 => Op::Sub,
@@ -247,7 +301,7 @@ impl Cell {
 
     #[inline]
     pub fn modifier(self) -> Modifier {
-        match self.op & 0b111 {
+        match ((self.0 >> DISPATCH_SHIFT) & 0b111) as u8 {
             0 => Modifier::A,
             1 => Modifier::B,
             2 => Modifier::AB,
@@ -261,19 +315,26 @@ impl Cell {
 
     #[inline]
     pub fn a_mode(self) -> Mode {
-        decode_mode(self.modes >> 4)
+        decode_mode(((self.0 >> (MODES_SHIFT + 4)) & 0b1111) as u8)
     }
 
     #[inline]
     pub fn b_mode(self) -> Mode {
-        decode_mode(self.modes & 0b1111)
+        decode_mode(((self.0 >> MODES_SHIFT) & 0b1111) as u8)
+    }
+
+    /// The packed `(a_mode << 4) | b_mode` byte — the key of `step`'s
+    /// operand fast path.
+    #[inline]
+    pub fn modes(self) -> u8 {
+        (self.0 >> MODES_SHIFT) as u8
     }
 
     /// Dispatch key: `(op << 3) | modifier`. Matches pmars `OP(op, mod)`
     /// macro — used to index the per-(op, modifier) handler table.
     #[inline]
     pub fn dispatch(self) -> u8 {
-        self.op
+        (self.0 >> DISPATCH_SHIFT) as u8
     }
 }
 
@@ -328,8 +389,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cell_size_is_12_bytes() {
-        assert_eq!(std::mem::size_of::<Cell>(), 12);
+    fn cell_size_is_8_bytes() {
+        assert_eq!(std::mem::size_of::<Cell>(), 8);
     }
 
     #[test]
@@ -339,8 +400,62 @@ mod tests {
         assert_eq!(c.modifier(), Modifier::I);
         assert_eq!(c.a_mode(), Mode::Direct);
         assert_eq!(c.b_mode(), Mode::Immediate);
-        assert_eq!(c.a, 1);
-        assert_eq!(c.b, 2);
+        assert_eq!(c.a(), 1);
+        assert_eq!(c.b(), 2);
+    }
+
+    /// Exhaustive enum round-trip plus field extremes at the 24-bit
+    /// boundary — the packing invariant everything else rests on.
+    #[test]
+    fn pack_round_trips_all_enums_and_field_extremes() {
+        let max = (MAX_CORE_SIZE - 1) as u32;
+        for &(_, op) in OP_TABLE {
+            for &(_, m) in MODIFIER_TABLE {
+                for &(_, am) in MODE_TABLE {
+                    for &(_, bm) in MODE_TABLE {
+                        let c = Cell::pack(op, m, am, bm, max, 0);
+                        assert_eq!(c.op(), op);
+                        assert_eq!(c.modifier(), m);
+                        assert_eq!(c.a_mode(), am);
+                        assert_eq!(c.b_mode(), bm);
+                        assert_eq!(c.a(), max);
+                        assert_eq!(c.b(), 0);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn set_fields_do_not_disturb_neighbours() {
+        let mut c = Cell::pack(Op::Add, Modifier::X, Mode::BIndirect, Mode::Direct, 5, 6);
+        c.set_a((MAX_CORE_SIZE - 1) as u32);
+        c.set_b(7);
+        assert_eq!(c.a(), (MAX_CORE_SIZE - 1) as u32);
+        assert_eq!(c.b(), 7);
+        assert_eq!(c.op(), Op::Add);
+        assert_eq!(c.modifier(), Modifier::X);
+        assert_eq!(c.a_mode(), Mode::BIndirect);
+        assert_eq!(c.b_mode(), Mode::Direct);
+    }
+
+    #[test]
+    fn with_fields_keeps_op_and_modes() {
+        let src = Cell::pack(
+            Op::Spl,
+            Modifier::B,
+            Mode::APostincrement,
+            Mode::Immediate,
+            1,
+            2,
+        );
+        let c = src.with_fields(300, 400);
+        assert_eq!(c.op(), Op::Spl);
+        assert_eq!(c.modifier(), Modifier::B);
+        assert_eq!(c.a_mode(), Mode::APostincrement);
+        assert_eq!(c.b_mode(), Mode::Immediate);
+        assert_eq!(c.a(), 300);
+        assert_eq!(c.b(), 400);
     }
 
     #[test]
@@ -350,8 +465,8 @@ mod tests {
         assert_eq!(c.modifier(), Modifier::F);
         assert_eq!(c.a_mode(), Mode::Direct);
         assert_eq!(c.b_mode(), Mode::Direct);
-        assert_eq!(c.a, 0);
-        assert_eq!(c.b, 0);
+        assert_eq!(c.a(), 0);
+        assert_eq!(c.b(), 0);
     }
 
     #[test]
@@ -367,7 +482,7 @@ mod tests {
             source_line: None,
         };
         let cell = cell_from_instruction(&inst, 8000).unwrap();
-        assert_eq!(cell.a, 7999);
-        assert_eq!(cell.b, 7999);
+        assert_eq!(cell.a(), 7999);
+        assert_eq!(cell.b(), 7999);
     }
 }

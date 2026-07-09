@@ -50,6 +50,13 @@ impl Eq for Core {}
 impl Core {
     pub fn new(core_size: usize) -> Self {
         assert!(core_size > 0, "core_size must be positive");
+        // Cells store operand values in 24-bit fields, so a value in
+        // [0, core_size) must fit 24 bits.
+        assert!(
+            core_size as u64 <= crate::sim::cell::MAX_CORE_SIZE,
+            "core_size {core_size} exceeds the {} maximum",
+            crate::sim::cell::MAX_CORE_SIZE
+        );
         Self {
             cells: vec![Cell::INITIAL; core_size],
             write_log: Vec::new(),

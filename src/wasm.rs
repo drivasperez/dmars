@@ -197,7 +197,7 @@ fn packed_cell(cell: Cell) -> [u32; 4] {
     let a_mode = cell.a_mode() as u32;
     let b_mode = cell.b_mode() as u32;
     let header = op | (modifier << 8) | (a_mode << 12) | (b_mode << 16);
-    [header, cell.a, cell.b, 0]
+    [header, cell.a(), cell.b(), 0]
 }
 
 fn asm_err_to_js(e: AssembleError) -> JsError {

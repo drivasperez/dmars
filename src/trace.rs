@@ -213,7 +213,7 @@ pub fn run_trace<W: Write>(
     let mut breakpoint_triggered = false;
 
     // For delta tracking we keep a snapshot of the previous core and
-    // per-warrior last_result. `Vec<Cell>` is 12 bytes × core_size —
+    // per-warrior last_result. `Vec<Cell>` is 8 bytes × core_size —
     // on the curated 8000-cell benches that's 96KB; trace is
     // explicitly a slow path so the memcpy cost doesn't matter.
     let mut core_snap: Vec<Cell> = battle.core().cells().to_vec();
