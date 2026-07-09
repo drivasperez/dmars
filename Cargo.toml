@@ -1,9 +1,10 @@
 [package]
 name = "dmars"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "A Redcode assembler and Core War simulator"
 repository = "https://github.com/drivasperez/dmars"
+license = "GPL-2.0-or-later"
 
 [lib]
 # `cdylib` for `wasm-pack` / shared-library consumers, `rlib` so the

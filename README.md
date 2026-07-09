@@ -79,3 +79,15 @@ vendored pMARS 0.9.4 source (`doc/pmars-0.9.4/`) is compiled on demand and every
 outcome, listing, and RNG position sequence is diffed against it. Benchmarks run with
 `cargo bench`, and the website (including the wasm build of the assembler and simulator)
 lives in [`site/`](site/README.md).
+
+## License
+
+dmars is licenced with GPL-2.0-or-later, matching [pMARS](https://corewar.co.uk/pmars.htm).
+dmars is mostly not a direct port of pMARS, but it was written
+with the pMARS source open on the other screen, and some of it (notably the positioning
+RNG) is a direct port, so it honours the license of the original by Albert Ma, Na'ndor
+Sieben, Stefan Strack, and Mintardjo Wangsawidjaja. The vendored pMARS source in
+`doc/pmars-0.9.4/` retains its own notices. The warriors in `warriors/` and
+`warriors/corpus/` are historical community works by their respective authors, bundled
+for testing and for the playground. No copyright is claimed and if any of the authors
+request their warrior's removal, I will honour it. But I imagine nobody will mind.  
