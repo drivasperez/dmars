@@ -240,9 +240,9 @@
     <h2>DESCRIPTION</h2>
     <p>
       <a href="https://en.wikipedia.org/wiki/Core_War">Core War</a> is the 1984 programming game
-      in which warriors—self-modifying programs written in a pseudo-assembly language called Redcode—battle for control
+      in which self-modifying programs, written in a pseudo-assembly language called Redcode, battle for control
       of a circular memory array
-      called the core. The last warrior with a running process wins.
+      called the core. The last program (or "warrior") with a running process wins.
     </p>
     <p>
       dmars is a Rust reimplementation of
@@ -275,11 +275,15 @@
       When running a single battle, dmars roughly matches pMARS's performance. It is significantly
       faster when running many battles, running them in parallel where possible.
     </p>
-    <pre><code>500 rounds, Aeka vs Flash Paper — Apple M3 Pro
-identical tallies both ways: 7 11 482
-
-pmars -b -f -r 500 aeka.red flashpaper.red    0.77 s
-dmars run -f -r 500 aeka.red flashpaper.red   0.10 s  (7.5×)</code></pre>
+    <p class="dim">
+      500 rounds, Aeka vs Flash Paper — Apple M3 Pro. Identical tallies both ways: 7 11 482.
+    </p>
+    <dl>
+      <dt><code>pmars -b -f -r 500 aeka.red flashpaper.red</code></dt>
+      <dd>0.77 s</dd>
+      <dt><code>dmars run -f -r 500 aeka.red flashpaper.red</code></dt>
+      <dd>0.10 s (7.5×)</dd>
+    </dl>
     <p class="dim">
       pMARS 0.9.4 compiled <code>-O3</code>; dmars single-threaded (<code>-j 1</code>) runs the
       same 500 rounds in 0.78 s.
@@ -328,25 +332,7 @@ dmars run -f -r 500 aeka.red flashpaper.red   0.10 s  (7.5×)</code></pre>
   </div>
 
   <div class="hello-robot">
-    <pre>
-┌──────────────────────────┐
-│░░░░░░░░░░░░░░░░░░░░░░░░░░│
-│░░░░░░░░░░░░░░░░░░░░░░░░░░│
-│░░░░░░░░░░░░Hello░░robot░░│
-│░░░░░░░░░░░░░░░░░░░░░░░░░░│
-│░░░░░░░░░░░░░░░┌┐░░┌┐░░░░░│
-│░░┌┐░░░░░░░░░░░└┘░░└┘░░░░░│
-│░░││░░░░░░░░░░░░░░░░░░░░░░│
-│░░└┘░░░░░░░░░░░░░░░░░░░░░░│
-│░░░░░░░░░░░░░░░░░░░░░░░░░░│
-│░░░░░░░░░░░░░░░░░░░░░░░░░░│
-│░░░░░░░░░┌─────────────┐░░│
-│░░░░░░░░░│▚▚▚▚▚▚▚▚▚▚▚▚▚│░░│
-│░░░░░░░░░└─────────────┘░░│
-│░░░░░░░░░░░░░░░░░░░░░░░░░░│
-│░░░░░░░░░░░░░░░░░░░░░░░░░░│
-└──────────────────────────┘
-    </pre>
+    <pre id="hello-robot-pre"></pre>
   </div>
 
   <hr />
@@ -360,7 +346,29 @@ dmars run -f -r 500 aeka.red flashpaper.red   0.10 s  (7.5×)</code></pre>
 
   <script type="module" src="demo.js"></script>
   <script>
-    var COPY_ICON =
+    // The ASCII art lives in a JS string rather than the HTML because
+      // <pre> content does not survive HTML formatters (they reindent it
+      // and collapse runs of spaces); formatters leave string literals alone.
+      document.getElementById("hello-robot-pre").textContent =
+      "\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591Hello\u2591\u2591robot\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u250c\u2510\u2591\u2591\u250c\u2510\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u250c\u2510\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2514\u2518\u2591\u2591\u2514\u2518\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2502\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2514\u2518\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\u259a\u259a\u259a\u259a\u259a\u259a\u259a\u259a\u259a\u259a\u259a\u259a\u259a\u2502\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2502\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2502\n" +
+      "\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518";
+
+      var COPY_ICON =
       '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="9" height="10" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h2" stroke="currentColor" stroke-width="1.5"/></svg>copy';
     var CHECK_ICON =
       '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8.5l4 4 7-8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>copied';
