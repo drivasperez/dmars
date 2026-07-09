@@ -11,10 +11,25 @@ import { PRESETS } from './warriors.js';
 
 // ---------- Constants ---------------------------------------------------------
 
-const WARRIOR_COLORS = ['#ff8a3d', '#3ccae2', '#d7ff50', '#ff79c6'];
-const EXEC_COLOR = '#ffffff';
-const DEAD_COLOR = '#4c5061';
-const EMPTY_COLOR = '#1a1d28';
+// Canvas colours come from the CSS custom properties (hex, required —
+// `withAlpha` parses them for the age fade) so the core matches the
+// page in both light and dark themes.
+function readPalette() {
+  const s = getComputedStyle(document.documentElement);
+  const v = (name) => s.getPropertyValue(name).trim();
+  return {
+    warriors: [v('--w0'), v('--w1'), v('--w2'), v('--w3')],
+    exec: v('--exec'),
+    empty: v('--core-empty'),
+  };
+}
+let palette = readPalette();
+
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  palette = readPalette();
+  drawAll();
+  renderWarriors();
+});
 
 // ---------- DOM refs ----------------------------------------------------------
 
@@ -387,7 +402,7 @@ function renderWarriors() {
     const procs = state[1 + w * 3 + 1];
     const alive = state[1 + w * 3 + 2];
     const name = battle.warriorName(w) || `warrior ${w}`;
-    const colour = WARRIOR_COLORS[w % WARRIOR_COLORS.length];
+    const colour = palette.warriors[w % palette.warriors.length];
     const row = document.createElement('div');
     row.className = `warrior-row${alive ? '' : ' dead'}`;
     row.innerHTML = `
@@ -447,7 +462,7 @@ function fitCanvas() {
 function drawAll() {
   if (!battle) return;
   fitCanvas();
-  ctx.fillStyle = EMPTY_COLOR;
+  ctx.fillStyle = palette.empty;
   ctx.fillRect(0, 0, cellCols * cellSize, cellRows * cellSize);
   for (let a = 0; a < battle.coreSize; a++) drawCell(a);
   // Outline the canvas.
@@ -468,9 +483,9 @@ function drawCell(addr) {
   const x = (addr % cellCols) * cellSize;
   const y = Math.floor(addr / cellCols) * cellSize;
   const w = owner[addr];
-  let fill = EMPTY_COLOR;
+  let fill = palette.empty;
   if (w !== 0xff) {
-    const base = WARRIOR_COLORS[w % WARRIOR_COLORS.length];
+    const base = palette.warriors[w % palette.warriors.length];
     const a = age[addr];
     // Alpha ramp: bright when fresh, fades to ~0.18 over ~600 steps.
     const alpha = Math.max(0.18, 1 - a / 600);
@@ -490,9 +505,9 @@ function drawPCMarkers() {
     const pc = state[1 + w * 3];
     const x = (pc % cellCols) * cellSize;
     const y = Math.floor(pc / cellCols) * cellSize;
-    ctx.fillStyle = EXEC_COLOR;
+    ctx.fillStyle = palette.exec;
     ctx.fillRect(x, y, cellSize, cellSize);
-    ctx.strokeStyle = WARRIOR_COLORS[w % WARRIOR_COLORS.length];
+    ctx.strokeStyle = palette.warriors[w % palette.warriors.length];
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, cellSize - 1, cellSize - 1);
   }
