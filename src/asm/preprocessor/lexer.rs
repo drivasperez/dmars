@@ -94,10 +94,7 @@ fn at_kw_ci(bytes: &[u8], pos: usize, kw: &[u8]) -> bool {
     }
 
     // next boundary
-    if end < bytes.len() && is_ident_ascii(bytes[end]) {
-        return false;
-    }
-    true
+    end == bytes.len() || !is_ident_ascii(bytes[end])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,7 +330,7 @@ impl<'s> Lexer<'s> {
                     self.bump();
                     self.add_token(PTokenKind::Newline)
                 }
-                _ => panic!("Expected newline after carriage return"),
+                _ => return Err(PreprocessorError::UnexpectedChar('\r')),
             },
             other => return Err(PreprocessorError::UnexpectedChar(other as char)),
         }
@@ -343,7 +340,12 @@ impl<'s> Lexer<'s> {
 
     fn skip_whitespace(&mut self) -> LexResult<()> {
         while let Some(b) = self.peek() {
-            if b == b' ' || b == b'\t' {
+            // Match C's isspace() minus line terminators (handled separately
+            // by lex_newline): tab, space, vertical tab, form feed. pmars
+            // uses isspace() throughout, so `\v` and `\f` are invisible
+            // whitespace to it — dmars needs to agree or we diverge on
+            // any warrior with a stray form-feed on a line.
+            if b == b' ' || b == b'\t' || b == 0x0b || b == 0x0c {
                 self.bump();
             } else {
                 break;
@@ -423,8 +425,14 @@ impl<'s> Lexer<'s> {
                 return self.lex_newline();
             }
             Some(b';') => {
-                // Comment terminates expression, switch to body mode and process the comment
-                self.mode = LexerMode::ParsingForBody;
+                // Comment terminates the expression but does not itself
+                // consume the newline. Stay in ParsingForExpression so
+                // the following `\n` still hits the newline arm above —
+                // that arm emits a Newline token (which `normalize`
+                // relies on for line segmentation) *and* transitions to
+                // ParsingForBody. Without the Newline token the FOR
+                // header and body RawString end up on the same logical
+                // line and block_builder's body_span collapses to zero.
                 return self.lex_comment();
             }
             None => {
@@ -441,7 +449,7 @@ impl<'s> Lexer<'s> {
     fn lex_token_default(&mut self) -> LexResult<()> {
         // This contains the main token dispatch logic from lex_once()
         match self.peek().unwrap() {
-            b' ' | b'\t' => self.skip_whitespace(),
+            b' ' | b'\t' | 0x0b | 0x0c => self.skip_whitespace(),
             b'\n' | b'\r' => self.lex_newline(),
             b';' => self.lex_comment(),
             b'@' => self.lex_at(),
@@ -533,7 +541,12 @@ impl<'s> Lexer<'s> {
             let start_of_next_line = end_of_current_line
                 .map(|pos| match search[pos] {
                     b'\n' => pos + 1,
-                    b'\r' => pos + 2,
+                    // CRLF consumes both bytes; a bare CR at EOF (or
+                    // anywhere not followed by LF) consumes only itself
+                    // — lex_newline will reject the bare CR when it
+                    // reaches it, but we must not OOB the slice here.
+                    b'\r' if search.get(pos + 1) == Some(&b'\n') => pos + 2,
+                    b'\r' => pos + 1,
                     _ => unreachable!(),
                 })
                 .unwrap_or(eof_dist);

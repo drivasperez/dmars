@@ -12,10 +12,21 @@ libfuzzer-sys = "0.4"
 
 [dependencies.dmars]
 path = ".."
+# Always pull in the pmars oracle FFI; the `assemble_differential`
+# target needs it, and the shared pmars static lib is a one-time
+# build cost we'd rather not gate behind another feature knob.
+features = ["oracle-pmars"]
 
 [[bin]]
 name = "assemble"
 path = "fuzz_targets/assemble.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "assemble_differential"
+path = "fuzz_targets/assemble_differential.rs"
 test = false
 doc = false
 bench = false

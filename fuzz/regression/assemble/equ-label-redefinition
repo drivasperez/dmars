@@ -1,0 +1,47 @@
+;redco8000
+d      div 20,<2
+div 20,<2
+d equ 2667
+imp     equ (impcopy+1700)    ;imp%start
+hide    equ 1600              ;bomb location
+
+; stone
+
+bomb:  init:   SPL 0
+loop:   MOV <15, @-1
+dat #1
+dat #1
+dat #1
+dat #1
+rap
+
+start 
+mov bomb+9,hide
+mov bomb+8,<start
+mov bomb+7,<start
+mov bomb+6,<start      
+mov bomb+5,<start
+mov bomb+4,<start
+mov bomb+3,<start
+mov bomb+2,<start
+mov bomb+1,<start
+mov bomb,<start
+
+; ACTION
+
+spl start+9                    ;binary ring            L       ;7 process decoy
+jmp start+hide-3         ;then jmp to stone
+jmp imp      
+spl 2      
+jmp imp+d
+jmp imp+2*d
+spl 4      
+spl 2      
+jmp imp+3*d
+jmp imp+4*d
+spl 2      
+jmp imp+5*d
+jmp imp+6*d
+impcopy mov 0,2667
+end start
+

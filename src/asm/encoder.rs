@@ -104,11 +104,64 @@ pub enum EncodeError {
     /// operand modes not valid in '88).
     #[error("ICWS'88 mode: {0}")]
     Icws88(String),
+    /// `;assert <expr>` evaluated to 0 against the post-resolution
+    /// symbol table. pmars rejects warriors whose asserts fail.
+    #[error("Assertion failed: ;assert {0}")]
+    AssertEvaluatedFalse(String),
+    /// Warrior exceeds the configured MAXLENGTH. pmars's `asm.c`
+    /// raises "Too many instructions" and rejects the warrior.
+    #[error("Too many instructions ({count} > MAXLENGTH={limit})")]
+    TooManyInstructions { count: usize, limit: usize },
 }
 
 pub fn encode(program: &ExpandedProgram, config: Config) -> Result<ListingOutput, EncodeError> {
     let symbols = collect_labels(program, &config)?;
-    emit_listing(program, &symbols, config)
+    check_asserts(program, &symbols)?;
+    let listing = emit_listing(program, &symbols, config)?;
+    // pmars enforces MAXLENGTH after the listing is built — too-long
+    // warriors raise `Too many instructions (about N more)` from
+    // `asm.c`'s post-emission check. Mirror that.
+    if listing.instructions.len() > config.max_length as usize {
+        return Err(EncodeError::TooManyInstructions {
+            count: listing.instructions.len(),
+            limit: config.max_length as usize,
+        });
+    }
+    Ok(listing)
+}
+
+/// Evaluate every `;assert` expression collected during expansion
+/// against the resolved symbol table. pMARS treats a 0 result as a
+/// fatal error; literal-overflow / unknown-symbol results match
+/// pMARS's `eval_expr` defaults (warning-with-truthy-fallback,
+/// `0`-for-missing-symbols respectively).
+fn check_asserts(
+    program: &ExpandedProgram,
+    symbols: &HashMap<String, i64>,
+) -> Result<(), EncodeError> {
+    use crate::asm::preprocessor::evaluator::{EvalError, evaluate};
+    for expr in &program.asserts {
+        let value = match evaluate(expr, symbols) {
+            Ok(v) => v,
+            // pMARS's symtbl returns 0 for missing identifiers; an
+            // assertion that references a name unknown to *both* the
+            // EQU table and the label table evaluates to 0 → fail.
+            Err(EvalError::UnknownSymbol(_)) | Err(EvalError::UnboundRegister(_)) => 0,
+            // pMARS warns on literal overflow but doesn't reject the
+            // assertion; match by treating it as truthy.
+            Err(EvalError::InvalidNumber(_)) | Err(EvalError::Overflow) => 1,
+            Err(e) => {
+                return Err(EncodeError::Expression {
+                    expr: expr.clone(),
+                    source: e,
+                });
+            }
+        };
+        if value == 0 {
+            return Err(EncodeError::AssertEvaluatedFalse(expr.clone()));
+        }
+    }
+    Ok(())
 }
 
 fn collect_labels(
@@ -581,6 +634,31 @@ mod tests {
             msg.contains(needle),
             "expected error containing {needle:?}, got {msg:?}"
         );
+    }
+
+    #[test]
+    fn assertions_use_resolved_labels() {
+        let source = ";ASSERT target == 1\nmov 0, 1\ntarget dat 0, 0\n";
+        assert!(assemble(source).is_ok());
+        let error = assemble(&source.replace("== 1", "== 0")).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<EncodeError>(),
+            Some(EncodeError::AssertEvaluatedFalse(_))
+        ));
+    }
+
+    #[test]
+    fn max_length_counts_emitted_instructions() {
+        let config = Config {
+            max_length: 1,
+            ..Config::default()
+        };
+        assert!(assemble_cfg("loop jmp loop\nend loop\n", config).is_ok());
+        let error = assemble_cfg("dat 0, 0\ndat 0, 0\n", config).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<EncodeError>(),
+            Some(EncodeError::TooManyInstructions { count: 2, limit: 1 })
+        ));
     }
 
     #[test]

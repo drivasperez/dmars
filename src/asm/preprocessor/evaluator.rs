@@ -92,7 +92,15 @@ impl<'a, S: Symbols + ?Sized> Parser<'a, S> {
     #[inline]
     fn skip_ws(&mut self) {
         while let Some(b) = self.peek() {
-            if b == b' ' || b == b'\t' {
+            // Space, tab, vertical tab (0x0b), form feed (0x0c). pmars's
+            // `isspace()` treats the latter two as whitespace, and bug
+            // \#12 aligned the lexer to match — but the expression
+            // evaluator was missed. An EQU body containing `\x0b` that
+            // then gets substituted into an operand (`d equ /!!3\x0b-1,5`
+            // then `2/4d`) would cause dmars to stop parsing at the VT
+            // and return the left half of the expression only, while
+            // pmars elided the VT and evaluated the whole thing.
+            if b == b' ' || b == b'\t' || b == 0x0b || b == 0x0c {
                 self.pos += 1;
             } else {
                 break;
@@ -105,6 +113,37 @@ impl<'a, S: Symbols + ?Sized> Parser<'a, S> {
         let mut lhs = self.primary()?;
         loop {
             self.skip_ws();
+            // A bare `=`, `&`, or `|` in infix position is invalid —
+            // pmars's operators are the doubled forms (`==`, `&&`, `||`).
+            // Register assignment (`x = expr`) is handled inside
+            // `primary` / `ident_or_register`, so we never legitimately
+            // reach here with a lone `=`. A lone `&` or `|` means the
+            // author wrote e.g. `2 & & 3` (pmars would UB here and pick
+            // some default) or the expander split `&&` across tokens
+            // with intervening whitespace and the render pass inserted
+            // spaces — either way silently stopping and returning the
+            // LHS is a pmars divergence we can't match without raw text
+            // substitution.
+            for &(ch, doubled) in &[(b'=', b'='), (b'&', b'&'), (b'|', b'|')] {
+                if self.peek() == Some(ch) && self.peek2() != Some(doubled) {
+                    return Err(EvalError::UnexpectedChar(ch as char));
+                }
+            }
+            // Adjacency (a primary immediately followed by another
+            // primary with no intervening infix operator) is invalid
+            // Redcode. pmars's textual-substitute-then-eval pipeline
+            // concatenates the two pieces: `3top` with top=-1 becomes
+            // "3-1" → 2; `3 5` becomes "35" → 35; and because dmars
+            // substitutes negative idents as parenthesised `(-N)`, the
+            // `(` that starts a primary can also appear in adjacency
+            // position (`0x` with x=-2 → `"0 (-2)"`). Primary-start
+            // bytes: digits, ident_start, `(`. Reject all three.
+            match self.peek() {
+                Some(b) if b.is_ascii_digit() || is_ident_start(b) || b == b'(' => {
+                    return Err(EvalError::UnexpectedChar(b as char));
+                }
+                _ => {}
+            }
             let Some(op) = self.peek_infix() else { break };
             let (lbp, rbp) = op.bp();
             if lbp < min_bp {
@@ -380,10 +419,35 @@ mod tests {
     }
 
     #[test]
-    fn mod_trailing_tokens_ignored() {
-        // Same tolerant-trailing behaviour as pmars's eval_expr: excess
-        // tokens after a successful parse don't error.
-        assert_eq!(evaluate("3 + 4 extra garbage", &syms(&[])).unwrap_or(-1), 7);
+    fn adjacency_is_rejected() {
+        // A primary followed by another primary with no intervening
+        // operator is invalid. pmars's text-substitute-then-eval
+        // pipeline quietly concatenates adjacent pieces (`3 5` → "35";
+        // `3top` with top=-1 → "3-1" → 2; `0x` with x=-2 → "0-2" → -2
+        // in pmars, or "0 (-2)" via dmars's parenthesised substitution
+        // which exposes the `(` adjacency case). Primary-start bytes
+        // (digit, ident_start, `(`) after another primary must error.
+        assert!(matches!(
+            evaluate("3 + 4 extra", &syms(&[])),
+            Err(EvalError::UnexpectedChar('e'))
+        ));
+        assert!(matches!(
+            evaluate("3 5", &syms(&[])),
+            Err(EvalError::UnexpectedChar('5'))
+        ));
+        assert!(matches!(
+            evaluate("3top", &syms(&[("top", -1)])),
+            Err(EvalError::UnexpectedChar('t'))
+        ));
+        assert!(matches!(
+            evaluate("0 (-2)", &syms(&[])),
+            Err(EvalError::UnexpectedChar('('))
+        ));
+        // Valid inputs still work:
+        assert_eq!(evaluate("3 + 4", &syms(&[])).unwrap(), 7);
+        assert_eq!(evaluate("3+top", &syms(&[("top", -1)])).unwrap(), 2);
+        assert_eq!(evaluate("3 + (4)", &syms(&[])).unwrap(), 7);
+        assert_eq!(evaluate("(3)", &syms(&[])).unwrap(), 3);
     }
 
     #[test]
@@ -392,5 +456,47 @@ mod tests {
         // `x - foo` where foo=-5 became `x - (-5)`. Our Pratt parser
         // handles this naturally (symbol returns -5, binary op is Sub).
         assert_eq!(evaluate("10 - foo", &syms(&[("foo", -5)])).unwrap(), 15);
+    }
+
+    #[test]
+    fn bare_equals_in_infix_position_errors() {
+        // `7=` is invalid: `=` is only legal as a register-assignment prefix
+        // (`x = expr`), handled inside `ident_or_register` before the Pratt
+        // loop runs. pmars's eval.c leaves `oper` uninitialised in this case
+        // (getop sets it only for `==`), which on the stack happens to equal
+        // EQUAL(0) and turns `7=` into `7==0 → 0`. We must not silently
+        // stop at the `=` and return 7 — the differential fuzzer caught
+        // dmars=7 vs pmars=0 on `djn<7=,77`.
+        assert!(matches!(
+            evaluate("7=", &syms(&[])),
+            Err(EvalError::UnexpectedChar('='))
+        ));
+        // Still-valid uses keep working:
+        assert_eq!(evaluate("7 == 7", &syms(&[])).unwrap(), 1);
+        assert_eq!(evaluate("a = 3", &syms(&[])).unwrap(), 3);
+    }
+
+    #[test]
+    fn bare_amp_or_pipe_in_infix_position_errors() {
+        // Same class as the `=` case: pmars's only valid forms are the
+        // doubled ones (`&&`, `||`). A lone `&` or `|` in infix position
+        // means the user wrote `2 & & 3` (pmars UBs on getop and picks
+        // some default) or the expander split `&&` with intervening
+        // whitespace — silently stopping and returning the LHS diverges.
+        assert!(matches!(
+            evaluate("2 &", &syms(&[])),
+            Err(EvalError::UnexpectedChar('&'))
+        ));
+        assert!(matches!(
+            evaluate("2 & & 3", &syms(&[])),
+            Err(EvalError::UnexpectedChar('&'))
+        ));
+        assert!(matches!(
+            evaluate("2 |", &syms(&[])),
+            Err(EvalError::UnexpectedChar('|'))
+        ));
+        // Doubled forms still work:
+        assert_eq!(evaluate("2 && 3", &syms(&[])).unwrap(), 1);
+        assert_eq!(evaluate("2 || 0", &syms(&[])).unwrap(), 1);
     }
 }

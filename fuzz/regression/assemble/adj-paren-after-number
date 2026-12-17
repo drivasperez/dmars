@@ -1,0 +1,6 @@
+E1
+
+STEP	te
+x	equ-	2
+to
+mov	STEP+x,0x

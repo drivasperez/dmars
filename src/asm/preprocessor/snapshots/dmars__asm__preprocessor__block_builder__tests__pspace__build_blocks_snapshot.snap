@@ -8,7 +8,7 @@ expression: block_displays
     "[EQU name _RESULT| span 333:352]:  #0 ",
     "[EQU name _COUNTER| span 410:429]:  #1 ",
     "[EQU name _STRATEGY| span 443:462]:  #2 ",
-    "[FOR header for ROUNDS > 10 | span 477:492]\n",
+    "[FOR header for ROUNDS > 10 | span 477:492]\n    ldp _COUNTER,#0     ;increment a round counter\n    add #1,-1\n    stp.b -2,_COUNTER\n\nstr ldp _STRATEGY,#0    ;load strategy\n\nres ldp _RESULT,#0      ;load last result into B-field\n    sne #-1,res         ;is this the first round, i.e. no result?\n    jmp naive           ;don't know what's going on yet\n    jmz loss,res        ;a zero indicates a loss in the last round\n  for WARRIORS <= 2     ;standard one-on-one\n    djn tie,res\n    jmp win\n  rof WARRIORS <= 2\n  for WARRIORS > 2      ;multi-warrior\n    slt #10,res         ;won with ten other warriors or less?\n    jmp win\n    jmp tie\n  rof WARRIORS > 2\n",
     "[CODE line 15| span 1182:1195]: naive   jmp 0",
     "[CODE line 16| span 1235:1248]: win     jmp 0",
     "[CODE line 18| span 1353:1366]: loss    jmp 0",

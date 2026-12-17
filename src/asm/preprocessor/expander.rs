@@ -73,6 +73,12 @@ pub enum ExpandedContent {
 #[derive(Debug, Clone, Default)]
 pub struct ExpandedProgram {
     pub lines: Vec<ExpandedLine>,
+    /// `;assert <expr>` directives encountered in the source, with
+    /// EQU and predefined-constant identifiers already substituted in.
+    /// pMARS evaluates these *after* label resolution (so an assert can
+    /// reference instruction labels by address), so we defer evaluation
+    /// to the encoder rather than running it here.
+    pub asserts: Vec<String>,
 }
 
 /// Run the expansion pass over already-built blocks.
@@ -97,8 +103,15 @@ pub fn expand_with_predefined(
 ) -> PreprocessorResult<ExpandedProgram> {
     let mut expander = Expander::new(predefined, source);
     expander.process_blocks(source, tokens, lines, blocks)?;
+    // EQU table is fully populated now. Substitute EQU/predefined
+    // identifiers into every `;assert` expression and stash the
+    // resulting text for the encoder to evaluate (deferred so labels
+    // are available — pmars's behaviour, since asserts can reference
+    // instruction addresses).
+    let asserts = expander.collect_asserts(source, tokens)?;
     Ok(ExpandedProgram {
         lines: expander.output,
+        asserts,
     })
 }
 
@@ -148,6 +161,36 @@ impl PredefinedConstants {
     }
 }
 
+/// Safety bounds for expansion. Adversarial input can otherwise explode
+/// via nested FORs (iteration counts multiply) or deep recursion.
+#[derive(Debug, Clone, Copy)]
+pub struct ExpanderLimits {
+    /// Cap on total emitted [`ExpandedLine`]s. Primary defence against
+    /// fan-out from nested FOR loops.
+    pub max_output_lines: usize,
+    /// Cap on `expand_embedded_source` recursion depth (FOR nesting).
+    pub max_depth: usize,
+}
+
+impl ExpanderLimits {
+    pub const DEFAULT_MAX_OUTPUT_LINES: usize = 10_000;
+    pub const DEFAULT_MAX_DEPTH: usize = 64;
+
+    pub fn from_env() -> Self {
+        Self {
+            max_output_lines: env_usize("DMARS_EXPANDER_MAX_LINES", Self::DEFAULT_MAX_OUTPUT_LINES),
+            max_depth: env_usize("DMARS_EXPANDER_MAX_DEPTH", Self::DEFAULT_MAX_DEPTH),
+        }
+    }
+}
+
+fn env_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
 struct Expander<'p, 's> {
     predefined: &'p PredefinedConstants,
     /// Outermost source text. Spans produced while expanding a FOR
@@ -156,11 +199,28 @@ struct Expander<'p, 's> {
     outer_source: &'s str,
     /// Labels accumulated from label-only lines waiting to be attached.
     pending_labels: Vec<String>,
+    /// Names of every label that's already been bound to an emit
+    /// address (via an instruction, a LabelMarker, or an EQU body).
+    /// Used to detect redefinitions: pmars "ignores" a later EQU
+    /// when its name is already a label, keeping the label's
+    /// position; dmars rejects the input so callers see a clear
+    /// error rather than picking one silently over the other.
+    bound_names: std::collections::HashSet<String>,
     /// User-defined EQU bindings and FOR counters. Predefined constants
     /// (`CORESIZE` etc.) live in `predefined` to avoid re-hashing them per
     /// assembly. `CURLINE` is still stored here because it's refreshed
     /// per-block and changes per call.
     text_macros: HashMap<String, String>,
+    /// Names of EQUs that have been *sequentially* processed (i.e. the
+    /// `Block::Equ` has been seen by the main pass, not just
+    /// pre-registered). The macro-instruction path consults this set
+    /// instead of `text_macros` directly — otherwise a standalone
+    /// ident appearing *before* its own EQU definition would expand
+    /// against the pre-pass registration, while pmars (which does
+    /// text substitution sequentially) emits nothing there.
+    /// FOR counters and pending-label aliases also land here at the
+    /// moment they become macros.
+    equs_defined_so_far: std::collections::HashSet<String>,
     output: Vec<ExpandedLine>,
     /// Set once we've emitted an `END` directive. Subsequent blocks are
     /// silently dropped — pmars treats `END` as a hard stop and ignores
@@ -173,18 +233,59 @@ struct Expander<'p, 's> {
     /// Stacks naturally (we save/restore on entry/exit) so nested FORs
     /// accumulate offsets correctly.
     embed_offset: u32,
+    limits: ExpanderLimits,
+    /// Current `expand_embedded_source` recursion depth (0 at top level).
+    depth: usize,
+    /// Running count of [`ExpandedContent::Instruction`] entries in `output`.
+    /// Equals `output.iter().filter(...instruction...).count()` — maintained
+    /// incrementally because `output` is append-only for instruction entries
+    /// and CURLINE is read once per block (the scan was O(n²)).
+    instruction_count: i64,
+    /// Total FOR iterations executed so far, summed across all nested FORs.
+    /// Per-FOR cap alone misses fan-out (52 × 8294 each passing their own
+    /// check but blowing past any reasonable total); this catches it.
+    total_for_iterations: usize,
 }
 
 impl<'p, 's> Expander<'p, 's> {
+    /// Take the pending labels, flush their names into `bound_names`
+    /// so later EQU processing can detect label-name collisions,
+    /// and return the owned vec to the caller. Every site that was
+    /// doing `self.take_pending_labels()` should use
+    /// this — otherwise the bound-set drifts out of sync.
+    ///
+    /// Errors with `LabelRedefinition` if any pending label shares a
+    /// name with something already bound (an earlier label on another
+    /// instruction, or an EQU that previously aliased this name via
+    /// the pending-labels-as-aliases path in `process_equ`). pmars
+    /// reports "Ignored, redefinition of label 'X'" in the same shape;
+    /// we return the error outright so the caller treats the input as
+    /// malformed rather than silently producing a divergent listing.
+    fn take_pending_labels(&mut self) -> PreprocessorResult<Vec<String>> {
+        let labels = std::mem::take(&mut self.pending_labels);
+        for name in &labels {
+            if !self.bound_names.insert(name.clone()) || self.equs_defined_so_far.contains(name) {
+                return Err(PreprocessorError::LabelRedefinition(name.clone()));
+            }
+        }
+        Ok(labels)
+    }
+
     fn new(predefined: &'p PredefinedConstants, outer_source: &'s str) -> Self {
         Self {
             predefined,
             outer_source,
             pending_labels: Vec::new(),
+            bound_names: std::collections::HashSet::new(),
             text_macros: HashMap::new(),
+            equs_defined_so_far: std::collections::HashSet::new(),
             output: Vec::new(),
             end_seen: false,
             embed_offset: 0,
+            limits: ExpanderLimits::from_env(),
+            depth: 0,
+            instruction_count: 0,
+            total_for_iterations: 0,
         }
     }
 
@@ -231,6 +332,11 @@ impl<'p, 's> Expander<'p, 's> {
             if self.end_seen {
                 break;
             }
+            if self.output.len() >= self.limits.max_output_lines {
+                return Err(PreprocessorError::ExpansionBudgetExceeded(
+                    self.limits.max_output_lines,
+                ));
+            }
             // pmars's trav2 substitutes `CURLINE` with the current emitted
             // instruction count each time it's seen. We approximate that by
             // refreshing the macro before every block — it's accurate for
@@ -266,8 +372,18 @@ impl<'p, 's> Expander<'p, 's> {
                     // patterns (stillborn02): otherwise the labels
                     // would carry into pending and EQU would steal
                     // them, producing a circular alias.
-                    let mut all_labels = std::mem::take(&mut self.pending_labels);
+                    let mut all_labels = self.take_pending_labels()?;
                     all_labels.extend(leading_labels.iter().cloned());
+                    // pmars's blkfor treats the *last* label before FOR
+                    // (i.e. the one closest to the keyword) as the loop
+                    // counter when no inline counter is present. Earlier
+                    // labels stay as regular RLABELs bound to the emit
+                    // address. In pmars this falls out of the symtbl
+                    // LIFO chain — addsym prepends, so the most recently
+                    // added label ends up at the head, and `forSymGr =
+                    // addsym(symtbl->symn, NULL)` plucks it.
+                    let effective_counter: Option<String> =
+                        counter_name.clone().or_else(|| all_labels.pop());
                     if !all_labels.is_empty() {
                         let source_line = self.source_line_for(*header_span);
                         self.output.push(ExpandedLine {
@@ -277,7 +393,7 @@ impl<'p, 's> Expander<'p, 's> {
                             source_line,
                         });
                     }
-                    self.process_for(source, counter_name.as_deref(), count_expr, *body_span)?;
+                    self.process_for(source, effective_counter.as_deref(), count_expr, *body_span)?;
                 }
             }
         }
@@ -286,10 +402,15 @@ impl<'p, 's> Expander<'p, 's> {
 
     /// Number of emitted instructions so far — pmars's `line` counter.
     fn current_address(&self) -> i64 {
-        self.output
-            .iter()
-            .filter(|l| matches!(l.content, ExpandedContent::Instruction { .. }))
-            .count() as i64
+        debug_assert_eq!(
+            self.instruction_count,
+            self.output
+                .iter()
+                .filter(|l| matches!(l.content, ExpandedContent::Instruction { .. }))
+                .count() as i64,
+            "instruction_count drifted from output scan",
+        );
+        self.instruction_count
     }
 
     /// Register an EQU binding. Every currently-pending label becomes an
@@ -303,7 +424,57 @@ impl<'p, 's> Expander<'p, 's> {
     /// aliases must be fresh.
     fn process_equ(&mut self, source: &str, name: &str, body: &PToken) -> PreprocessorResult<()> {
         let body_text = body.text(source).trim().to_string();
-        let pending: Vec<String> = std::mem::take(&mut self.pending_labels);
+        // Collision with an earlier label binding: pmars's `symtbl`
+        // path reports "Ignored, redefinition of label 'x'" and keeps
+        // the label, discarding the EQU body silently. Match that:
+        // remove any pre-pass registration of this name from
+        // text_macros and fall through with the label binding intact.
+        // Earlier versions of this check returned LabelRedefinition,
+        // but that rejected inputs pmars accepts (e.g. a bare label
+        // line followed by `label EQU body`) — causing fuzz
+        // divergences in the other direction.
+        if self.bound_names.contains(name) && !self.pending_labels.iter().any(|p| p == name) {
+            self.text_macros.remove(name);
+            return Ok(());
+        }
+        // Same collision, pending form: `d\n d EQU body\n`. Pending
+        // `d` is a label-in-waiting; explicit `d EQU` would normally
+        // both flush `d` as a label and register `d` as an EQU. pmars
+        // keeps the label and discards the EQU. Handle it manually
+        // here — `take_pending_labels` would itself error on the
+        // pre-pass EQU registration (text_macros already has `d`).
+        let label_shadows_equ = self.pending_labels.iter().any(|p| p == name);
+        if label_shadows_equ {
+            // Flush pending labels by hand. Keep the explicit EQU as
+            // a macro (pmars lets the later standalone `name` expand
+            // through the EQU body — see bug \#35 where `d\n d EQU
+            // dJn 0,1\n d\n` emits one DJN from the last line). The
+            // pre-pass already put `name` into `text_macros`; just
+            // mark it sequentially defined now.
+            let pending = std::mem::take(&mut self.pending_labels);
+            for alias in &pending {
+                if !self.bound_names.insert(alias.clone()) {
+                    return Err(PreprocessorError::LabelRedefinition(alias.clone()));
+                }
+                if alias == name {
+                    continue;
+                }
+                if self.equs_defined_so_far.contains(alias) {
+                    return Err(PreprocessorError::LabelRedefinition(alias.clone()));
+                }
+                if self
+                    .text_macros
+                    .insert(alias.clone(), body_text.clone())
+                    .is_some()
+                {
+                    return Err(PreprocessorError::LabelRedefinition(alias.clone()));
+                }
+                self.equs_defined_so_far.insert(alias.clone());
+            }
+            self.equs_defined_so_far.insert(name.to_string());
+            return Ok(());
+        }
+        let pending: Vec<String> = self.take_pending_labels()?;
         for alias in pending {
             if self
                 .text_macros
@@ -312,7 +483,9 @@ impl<'p, 's> Expander<'p, 's> {
             {
                 return Err(PreprocessorError::LabelRedefinition(alias));
             }
+            self.equs_defined_so_far.insert(alias);
         }
+        self.equs_defined_so_far.insert(name.to_string());
         match self.text_macros.insert(name.to_string(), body_text.clone()) {
             None => Ok(()),
             Some(prior) if prior == body_text => Ok(()),
@@ -340,6 +513,18 @@ impl<'p, 's> Expander<'p, 's> {
             return Ok(());
         }
 
+        // A single FOR with a huge count + empty body can spin the
+        // lex/normalise/block-build pipeline without ever growing `output`,
+        // so the per-line budget alone doesn't catch it. Cap the count
+        // against the same budget — if it exceeds that, either the body
+        // emits and we'd trip the line budget anyway, or it doesn't and
+        // the iteration is pathological.
+        if (count as u64) > self.limits.max_output_lines as u64 {
+            return Err(PreprocessorError::ExpansionBudgetExceeded(
+                self.limits.max_output_lines,
+            ));
+        }
+
         let body_text = &source[body_span.range()];
         // `body_span.start` is relative to the current source slice;
         // `embed_offset` shifts that into outer coordinates. The sum
@@ -348,11 +533,18 @@ impl<'p, 's> Expander<'p, 's> {
         // so we add it on top of that origin to recover outer lines.
         let body_in_outer = self.embed_offset.saturating_add(body_span.start);
         for iter in 1..=count {
+            self.total_for_iterations += 1;
+            if self.total_for_iterations > self.limits.max_output_lines {
+                return Err(PreprocessorError::ExpansionBudgetExceeded(
+                    self.limits.max_output_lines,
+                ));
+            }
             let previous =
                 counter_name.map(|name| (name.to_string(), self.text_macros.remove(name)));
             if let Some(name) = counter_name {
                 self.text_macros
                     .insert(name.to_string(), format!("{:02}", iter));
+                self.equs_defined_so_far.insert(name.to_string());
             }
 
             self.expand_embedded_source(body_in_outer, body_text)?;
@@ -364,6 +556,7 @@ impl<'p, 's> Expander<'p, 's> {
                     }
                     None => {
                         self.text_macros.remove(&name);
+                        self.equs_defined_so_far.remove(&name);
                     }
                 }
             }
@@ -392,6 +585,11 @@ impl<'p, 's> Expander<'p, 's> {
         use super::lexer::Lexer;
         use super::normalize::NormalizedWarriorFile;
 
+        if self.depth >= self.limits.max_depth {
+            return Err(PreprocessorError::ExpansionDepthExceeded(
+                self.limits.max_depth,
+            ));
+        }
         let mut lexer = Lexer::new(source);
         lexer.lex_to_end()?;
         let tokens = lexer.tokens();
@@ -399,7 +597,9 @@ impl<'p, 's> Expander<'p, 's> {
         let blocks = build_blocks(&tokens, normalized.lines(), source)?;
         let saved = self.embed_offset;
         self.embed_offset = origin_in_outer;
+        self.depth += 1;
         let result = self.process_blocks(source, &tokens, normalized.lines(), &blocks);
+        self.depth -= 1;
         self.embed_offset = saved;
         result
     }
@@ -414,6 +614,58 @@ impl<'p, 's> Expander<'p, 's> {
         let empty: HashMap<String, i64> = HashMap::new();
         crate::asm::preprocessor::evaluator::evaluate(&substituted, &empty)
             .map_err(|e| PreprocessorError::ExpressionError(format!("FOR count: {e}")))
+    }
+
+    /// Walk every comment token, pick out `;assert <expr>` lines, and
+    /// produce a list of EQU-substituted expression strings ready for
+    /// the encoder to evaluate. We don't evaluate here because pmars
+    /// resolves asserts after labels are bound — an expression like
+    /// `(dclear-bmb1) == 12` references instruction addresses that
+    /// don't exist until the encoder pass.
+    fn collect_asserts(&self, source: &str, tokens: &[PToken]) -> PreprocessorResult<Vec<String>> {
+        let mut out = Vec::new();
+        for tok in tokens {
+            if tok.kind != PTokenKind::Comment {
+                continue;
+            }
+            let text = tok.text(source);
+            let after_semi = match text.strip_prefix(';') {
+                Some(s) => s,
+                None => continue,
+            };
+            let trimmed = after_semi.trim_start();
+            let rest = match strip_keyword_ci(trimmed, "assert") {
+                Some(r) => r,
+                None => continue,
+            };
+            // Word-boundary check: `assert` must be followed by
+            // whitespace or end-of-comment, not by an identifier
+            // continuation (so `;asserts` doesn't trigger).
+            match rest.chars().next() {
+                None => {}
+                Some(c) if c.is_whitespace() => {}
+                _ => continue,
+            }
+            // pmars's eval_expr stops at `;`, so an inline trailing
+            // comment after the assert expression is dropped.
+            let expr = rest.split(';').next().unwrap_or("").trim();
+            if expr.is_empty() {
+                // Bare `;assert` with no expression — pmars treats this
+                // as a missing-expression error. Match by failing.
+                return Err(PreprocessorError::AssertEvaluatedFalse {
+                    expr: String::new(),
+                });
+            }
+
+            // Substitute EQU and predefined identifiers into the
+            // expression text. Labels stay literal — they get resolved
+            // by the encoder.
+            let mut substituted = String::with_capacity(expr.len());
+            let mut visit: Vec<String> = Vec::new();
+            self.expand_text_into(expr, &mut visit, &mut substituted)?;
+            out.push(substituted);
+        }
+        Ok(out)
     }
 
     fn process_code(
@@ -475,7 +727,34 @@ impl<'p, 's> Expander<'p, 's> {
                     // operand tokens — `LABEL mov a,b` is still a label
                     // on a normal instruction even if LABEL happens to
                     // collide with a macro name.
-                    if self.lookup_macro(&label).is_some() && idx == sem_tokens.len() {
+                    //
+                    // The expanded body must itself start with a valid
+                    // Redcode opcode (followed by whitespace, `.`, or
+                    // end). If the substitution produces something like
+                    // `d1+00!+0+0==542,+8` whose first alphabetic run
+                    // (`d`) isn't an opcode, pmars's parser treats it
+                    // as a label expression and emits no instruction —
+                    // so neither do we. This boundary check (bug \#32)
+                    // subsumes the earlier `!bound_names.contains(...)`
+                    // guard: `SPL2`-style pseudo-opcode bodies are now
+                    // rejected by the opcode validator, so we don't
+                    // need a separate check for the label-alias case
+                    // (bug \#34) to avoid the old false-positive.
+                    //
+                    // `equs_defined_so_far` gates forward references:
+                    // pmars processes text substitution sequentially, so
+                    // `d\n d EQU dJn 0,1\n d\n` emits only from the
+                    // second `d` — the first one appears before the EQU
+                    // and stays a plain pending label. Our pre-pass
+                    // puts `d` in text_macros from the start; this
+                    // second gate makes the macro-instruction path wait
+                    // until the sequential processor has actually seen
+                    // the definition (bug \#35).
+                    if self.lookup_macro(&label).is_some()
+                        && idx == sem_tokens.len()
+                        && self.macro_name_is_sequentially_defined(&label)
+                        && self.expansion_starts_with_opcode(&label)
+                    {
                         macro_instruction_start = Some(start_idx);
                         break;
                     }
@@ -518,7 +797,7 @@ impl<'p, 's> Expander<'p, 's> {
             let mut visit: Vec<String> = vec![name];
             let mut text = String::with_capacity(body.len());
             self.expand_text_into(&body, &mut visit, &mut text)?;
-            let labels = std::mem::take(&mut self.pending_labels);
+            let labels = self.take_pending_labels()?;
             let source_line = self.source_line_for(span);
             self.output.push(ExpandedLine {
                 labels,
@@ -526,6 +805,7 @@ impl<'p, 's> Expander<'p, 's> {
                 span,
                 source_line,
             });
+            self.instruction_count += 1;
             return Ok(());
         }
 
@@ -539,7 +819,7 @@ impl<'p, 's> Expander<'p, 's> {
         match first.kind {
             PTokenKind::Opcode => {
                 let text = self.render_and_expand_tokens(rest, source)?;
-                let labels = std::mem::take(&mut self.pending_labels);
+                let labels = self.take_pending_labels()?;
                 let source_line = self.source_line_for(span);
                 self.output.push(ExpandedLine {
                     labels,
@@ -547,6 +827,7 @@ impl<'p, 's> Expander<'p, 's> {
                     span,
                     source_line,
                 });
+                self.instruction_count += 1;
                 Ok(())
             }
             PTokenKind::Ident => {
@@ -559,7 +840,7 @@ impl<'p, 's> Expander<'p, 's> {
                         ExpandedContent::Org { expr }
                     }),
                     "END" => {
-                        let labels = std::mem::take(&mut self.pending_labels);
+                        let labels = self.take_pending_labels()?;
                         let expanded = self.render_and_expand_tokens(&rest[1..], source)?;
                         let trimmed = expanded.trim();
                         let expr = if trimmed.is_empty() {
@@ -586,7 +867,7 @@ impl<'p, 's> Expander<'p, 's> {
                         // and treat the result as the instruction text.
                         if self.lookup_macro(name).is_some() {
                             let text = self.render_and_expand_tokens(rest, source)?;
-                            let labels = std::mem::take(&mut self.pending_labels);
+                            let labels = self.take_pending_labels()?;
                             let source_line = self.source_line_for(span);
                             self.output.push(ExpandedLine {
                                 labels,
@@ -594,6 +875,7 @@ impl<'p, 's> Expander<'p, 's> {
                                 span,
                                 source_line,
                             });
+                            self.instruction_count += 1;
                             Ok(())
                         } else {
                             Err(PreprocessorError::ExpressionError(format!(
@@ -618,7 +900,7 @@ impl<'p, 's> Expander<'p, 's> {
         span: Span,
         build: impl FnOnce(String) -> ExpandedContent,
     ) -> PreprocessorResult<()> {
-        let labels = std::mem::take(&mut self.pending_labels);
+        let labels = self.take_pending_labels()?;
         let expanded = self.render_and_expand_tokens(&rest[1..], source)?;
         let expr_text = expanded.trim().to_string();
         let source_line = self.source_line_for(span);
@@ -756,11 +1038,90 @@ impl<'p, 's> Expander<'p, 's> {
         visit.push(lookup.to_string());
         // Clone body: borrow split between &self and &mut out.
         let body_owned = body.to_string();
-        out.push('(');
+        // Surround body with spaces rather than parentheses. pmars's
+        // trav2 substitutes EQU bodies textually without adding any
+        // grouping — `st equ 8-11` followed by `st*3` expands to
+        // `8-11*3` → 8-(11*3) = -25, not `(8-11)*3` = -9. Wrapping
+        // in parens changes the arithmetic and diverges from pmars.
+        // Single spaces are what pmars emits between tokens in its
+        // expansion buffer anyway; they're safe for tokenisation but
+        // leave operator precedence alone. Corpus warriors that need
+        // the grouping already parenthesise their own bodies (e.g.
+        // `fi equ (175*11-3993)`).
+        out.push(' ');
         self.expand_text_into(&body_owned, visit, out)?;
-        out.push(')');
+        out.push(' ');
         visit.pop();
         Ok(())
+    }
+
+    /// Whether a macro name has been *sequentially* defined — i.e. the
+    /// main pass has reached its `Block::Equ` (or its FOR-counter
+    /// binding, or the EQU-flush that aliased it from pending labels).
+    /// Predefined constants (`CORESIZE`, etc.) also count.
+    ///
+    /// The forward-reference pre-pass puts every EQU in `text_macros`
+    /// up front so operand expressions resolve across definition
+    /// order. That's not what pmars does for *text substitution*: its
+    /// trav2 only substitutes names that are already in `equtbl` at
+    /// the current token, which means a standalone ident appearing
+    /// before its own EQU definition stays a label. The
+    /// macro-instruction path consults this set in addition to
+    /// `lookup_macro` so we match that ordering.
+    fn macro_name_is_sequentially_defined(&self, name: &str) -> bool {
+        self.predefined.lookup(name).is_some() || self.equs_defined_so_far.contains(name)
+    }
+
+    /// Fully expand the macro body for `name` (following `&`-chains and
+    /// nested macros) and return true iff the result begins with a
+    /// valid Redcode opcode *followed by whitespace, `.`, or end of
+    /// body*. Used to suppress the macro-instruction path on EQU
+    /// bodies that substitute to a label-like expression (e.g.
+    /// `d equ d1+...`) — pmars emits no instruction for those, so we
+    /// shouldn't either.
+    ///
+    /// The trailing-boundary check matters for opcode-like prefixes
+    /// followed by digits (`JMP8`): dmars's opcode extraction strips
+    /// the alphabetic prefix and treats `JMP` as opcode / `8` as
+    /// operand, but pmars requires whitespace between opcode and
+    /// operand and emits no instruction. A modifier (`.B`, `.I`) is
+    /// also a valid continuation (`JMP.B8` is still odd but the
+    /// modifier can abut the opcode in pmars).
+    fn expansion_starts_with_opcode(&self, name: &str) -> bool {
+        let Some(body) = self.lookup_macro(name) else {
+            return false;
+        };
+        let body = body.to_string();
+        let mut visit = vec![name.to_string()];
+        let mut expanded = String::with_capacity(body.len());
+        if self
+            .expand_text_into(&body, &mut visit, &mut expanded)
+            .is_err()
+        {
+            return false;
+        }
+        let trimmed = expanded.trim_start();
+        let first_alpha: String = trimmed
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
+        if first_alpha.is_empty() {
+            return false;
+        }
+        if crate::sim::cell::Op::parse(&first_alpha.to_ascii_uppercase()).is_none() {
+            return false;
+        }
+        // Boundary after the opcode chars: whitespace, `.` (modifier
+        // separator), or end of body. A digit or letter means the
+        // prefix happens to spell an opcode but the full token is
+        // something else (`JMPer`, `JMP8`).
+        let rest = &trimmed[first_alpha.len()..];
+        rest.is_empty()
+            || rest
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_whitespace() || c == '.')
+                .unwrap_or(true)
     }
 }
 
@@ -793,6 +1154,18 @@ fn is_pseudo_op_name(name: &str) -> bool {
     // so they never reach this check. `ASSERT` is embedded in comments and
     // handled elsewhere.
     matches!(name.to_ascii_uppercase().as_str(), "ORG" | "END" | "PIN")
+}
+
+/// If `text` starts with `keyword` (ASCII case-insensitive), return the
+/// remainder; otherwise return None. Used by `;assert` detection so
+/// `;ASSERT`, `;Assert`, and `;assert` all dispatch the same way.
+fn strip_keyword_ci<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
+    let head = text.get(..keyword.len())?;
+    if head.eq_ignore_ascii_case(keyword) {
+        Some(&text[keyword.len()..])
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -862,8 +1235,9 @@ mod tests {
         assert_eq!(program.lines.len(), 1);
         match &program.lines[0].content {
             ExpandedContent::Instruction { text } => {
-                // Body "5" gets wrapped in parens on substitution.
-                assert_eq!(text, "mov (5) , (5)");
+                // Body "5" substitutes textually (pmars parity); a space
+                // wraps the insertion for token separation, no grouping.
+                assert_eq!(text, "mov  5  ,  5 ");
             }
             other => panic!("expected instruction, got {other:?}"),
         }
@@ -874,7 +1248,7 @@ mod tests {
         let program = expand_source("A equ 1\nB equ A+A\nmov B, 0\n").unwrap();
         match &program.lines[0].content {
             ExpandedContent::Instruction { text } => {
-                assert_eq!(text, "mov ((1)+(1)) , 0");
+                assert_eq!(text, "mov   1 + 1   , 0");
             }
             _ => panic!(),
         }
@@ -887,7 +1261,7 @@ mod tests {
         let program = expand_source("B equ A+1\nA equ 5\nmov B, 0\n").unwrap();
         match &program.lines[0].content {
             ExpandedContent::Instruction { text } => {
-                assert_eq!(text, "mov ((5)+1) , 0");
+                assert_eq!(text, "mov   5 +1  , 0");
             }
             _ => panic!(),
         }
@@ -905,7 +1279,7 @@ mod tests {
         let program = expand_source("foo\nbar equ 5\nmov foo, bar\n").unwrap();
         match &program.lines[0].content {
             ExpandedContent::Instruction { text } => {
-                assert_eq!(text, "mov (5) , (5)");
+                assert_eq!(text, "mov  5  ,  5 ");
             }
             _ => panic!(),
         }
@@ -945,7 +1319,55 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(texts, vec!["mov (01) , 0", "mov (02) , 0", "mov (03) , 0"]);
+        assert_eq!(texts, vec!["mov  01  , 0", "mov  02  , 0", "mov  03  , 0"]);
+    }
+
+    #[test]
+    fn label_on_line_before_for_becomes_counter() {
+        // pmars's `blkfor` pulls the most-recent pending label off
+        // symtbl (LIFO) and uses it as the loop counter — so a label
+        // on the line just before `FOR` behaves identically to the
+        // inline `label FOR` form. Differential-fuzz regression.
+        let program = expand_source("i\nfor 3\nmov i, 0\nrof\n").unwrap();
+        let texts: Vec<&str> = program
+            .lines
+            .iter()
+            .filter_map(|l| match &l.content {
+                ExpandedContent::Instruction { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["mov  01  , 0", "mov  02  , 0", "mov  03  , 0"]);
+    }
+
+    #[test]
+    fn for_counter_is_last_label_earlier_labels_bind_to_emit_address() {
+        // Two labels before FOR: the last one (closest to `for`) is
+        // the counter; earlier ones are regular labels anchored at the
+        // first emitted instruction. Matches pmars's `SPL $0, $1` —
+        // x = 0 (regular, resolves to emit address), y = 1 (counter,
+        // iteration value).
+        let program = expand_source("x\ny\nfor 2\nspl x, y\nrof\nend\n").unwrap();
+        // First emitted instruction: 'spl (00) , (01)' with the counter
+        // substituted, and `x` bound to the LabelMarker before it.
+        let first_instr_text = program
+            .lines
+            .iter()
+            .find_map(|l| match &l.content {
+                ExpandedContent::Instruction { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(first_instr_text, "spl x ,  01 ");
+        // And `x` must appear as a label on some earlier line (LabelMarker)
+        // so the encoder can resolve `spl x, ...` to the emit address.
+        assert!(
+            program
+                .lines
+                .iter()
+                .any(|l| l.labels.iter().any(|lab| lab == "x")),
+            "expected `x` to be bound as a regular label before the FOR"
+        );
     }
 
     #[test]

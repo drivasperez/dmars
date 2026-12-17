@@ -523,6 +523,7 @@ dependencies = [
 name = "dmars"
 version = "0.2.0"
 dependencies = [
+ "cc",
  "clap",
  "console_error_panic_hook",
  "criterion",
@@ -535,6 +536,7 @@ dependencies = [
  "ratatui",
  "serde",
  "serde-wasm-bindgen",
+ "tempfile",
  "thiserror 2.0.15",
  "wasm-bindgen",
 ]

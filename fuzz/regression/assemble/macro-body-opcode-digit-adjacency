@@ -1,0 +1,5 @@
+FOR 3
+NOP	{8
+ROF
+J	EQUJMP8
+J

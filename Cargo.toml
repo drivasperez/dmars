@@ -23,6 +23,12 @@ tui = ["cli", "dep:ratatui", "dep:crossterm"]
 # WebAssembly bindings. Builds a JS-ready cdylib exposing the
 # assembler + simulator to the browser.
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:console_error_panic_hook", "dep:serde", "dep:serde-wasm-bindgen"]
+# Differential-testing oracle: compiles the vendored pmars-0.9.4 C
+# sources into a static library linked into dmars, exposing an
+# in-process `oracle::pmars_listing(src)` entry point for tests and
+# fuzzing without paying subprocess fork/exec per call. Off by default
+# because it adds a C toolchain dependency to the build.
+oracle-pmars = ["dep:tempfile"]
 
 [dependencies]
 memchr = "2.7.5"
@@ -36,11 +42,19 @@ js-sys = { version = "0.3", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde-wasm-bindgen = { version = "0.6", optional = true }
+tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.7", features = ["html_reports"] }
 insta = { version = "1.43.1", features = ["yaml"] }
 proptest = "1.5"
+tempfile = "3"
+
+[build-dependencies]
+# `cc` is always present so build.rs compiles with/without the
+# `oracle-pmars` feature. It's a tiny dep that no-ops when the feature
+# is off (the build.rs body returns early).
+cc = "1"
 
 # The binary requires the CLI feature so wasm builds (which pass
 # `--no-default-features`) skip compiling `main.rs`.

@@ -11,4 +11,9 @@ pub mod tui;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
+// Oracle tooling: the listing parser is always available; FFI into
+// the pmars static lib is gated inside the module behind
+// `cfg(feature = "oracle-pmars")`.
+pub mod oracle;
+
 mod show;

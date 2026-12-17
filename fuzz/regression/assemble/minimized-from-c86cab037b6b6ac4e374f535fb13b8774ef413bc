@@ -1,0 +1,11 @@
+;redcode
+;name PLAGUE
+;author R. Paludan
+;assert 1
+
+   SPL k
+   SPL k
+l: ADD #24, <z
+   JMP kz: DAT #-16
+b: JMP -1
+a: SPL 0

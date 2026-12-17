@@ -1,0 +1,3 @@
+i    for 5  
+L&i  jmp+i,i+1
+Rof 
