@@ -2,6 +2,8 @@
 profile.json.gz
 __pycache__/
 *.pyc
+
+# macOS Finder metadata at any depth.
 .DS_Store
 
 # wasm-pack output — regenerated from `wasm-pack build`.
