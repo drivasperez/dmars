@@ -1,0 +1,9 @@
+
+for 12;
+n
+;rt
+newl equ SPL2;
+n
+;rt
+JMP 2 
+rof

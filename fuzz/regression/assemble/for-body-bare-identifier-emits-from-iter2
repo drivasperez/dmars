@@ -1,0 +1,8 @@
+U
+d	EQU
+A
+FOR 8
+d	EQU	dJn	0,1	<=1
+d
+j
+ROF

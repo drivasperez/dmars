@@ -37,6 +37,15 @@ pub enum PreprocessorError {
     LabelRedefinition(String),
     #[error("Invalid FOR counter name")]
     InvalidForCounterName,
+    #[error("Expansion exceeded line budget ({0}); FOR/macro expansion blew up")]
+    ExpansionBudgetExceeded(usize),
+    #[error("FOR nesting depth exceeded limit ({0})")]
+    ExpansionDepthExceeded(usize),
+    /// `;assert <expr>` evaluated to 0. pmars rejects the warrior in this
+    /// case — typically a `;assert CORESIZE==<N>` pinned to a hill that
+    /// the assembler isn't configured for.
+    #[error("Assertion failed: ;assert {expr}")]
+    AssertEvaluatedFalse { expr: String },
 }
 
 pub type PreprocessorResult<T> = Result<T, PreprocessorError>;

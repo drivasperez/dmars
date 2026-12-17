@@ -1,0 +1,11 @@
+n
+FOR 87
+d	EQU
+FOR 87
+d	EQU	dJn	a	=+1,	0
+d
+ROF
+	dJn	a	=+1,	0
+d
+ROF
+d

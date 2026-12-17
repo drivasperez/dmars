@@ -1,11 +1,18 @@
-# Run the assembler fuzzer indefinitely. Ctrl-C to stop.
-# Reads the seeded corpus from warriors/ alongside the working corpus.
+# Run the assembler fuzzer indefinitely; seeds from corpus + regression + warriors.
 fuzz:
-    cargo +nightly fuzz run assemble fuzz/corpus/assemble warriors
+    cargo +nightly fuzz run assemble fuzz/corpus/assemble fuzz/regression/assemble warriors -- -rss_limit_mb=4096
 
 # Run the fuzzer for a bounded number of seconds, e.g. `just fuzz-for 60`.
 fuzz-for secs:
-    cargo +nightly fuzz run assemble fuzz/corpus/assemble warriors -- -max_total_time={{secs}}
+    cargo +nightly fuzz run assemble fuzz/corpus/assemble fuzz/regression/assemble warriors -- -rss_limit_mb=4096 -max_total_time={{secs}}
+
+# Replay committed regression seeds once without fuzzing; non-zero on failure (CI).
+fuzz-regression:
+    cargo +nightly fuzz run assemble fuzz/regression/assemble -- -runs=0
+
+# Run the dmars-vs-pmars differential fuzzer; finds parity divergences.
+fuzz-differential:
+    cargo +nightly fuzz run assemble_differential fuzz/corpus/assemble fuzz/regression/assemble warriors -- -rss_limit_mb=4096
 
 # Reproduce a crash artifact, e.g. `just fuzz-repro fuzz/artifacts/assemble/crash-...`.
 fuzz-repro artifact:
